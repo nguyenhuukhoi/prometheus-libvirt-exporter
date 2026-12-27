@@ -24,7 +24,7 @@ By default, this exporter listens on TCP port 9000,Path '/metrics',to expose met
 
 3. dep ensure
 
-4. go build prometheus-libvirt-exporter.go
+4. go build -mod=vendor .
 
 5. ./prometheus-libvirt-exporter
 
@@ -36,6 +36,61 @@ By default, this exporter listens on TCP port 9000,Path '/metrics',to expose met
 ## To see all available configuration flags:
 
 ./prometheus-libvirt-exporter -h
+
+## Optional Ceph RBD collector
+
+Build the whole Go package. Existing libvirt metrics are enabled as before.
+RBD collection is off by default and requires no guest agent. When enabled,
+the exporter needs the `rbd` CLI in its own PATH (the bundled Alpine image
+does not include it), a Ceph configuration and a readable client keyring.
+Use a dedicated client with read access to the intended pools. A keyring
+inside a separate Nova container is not automatically available to the exporter.
+
+```sh
+./prometheus-libvirt-exporter \
+  --collector.ceph-rbd \
+  --ceph.conf=/etc/ceph/ceph.conf \
+  --ceph.user=metrics \
+  --ceph.keyring=/etc/ceph/ceph.client.metrics.keyring \
+  --ceph.pools=volumes,vms \
+  --ceph.refresh-interval=10m \
+  --ceph.timeout=20s
+```
+
+Use the client ID without the `client.` prefix. Omit `--ceph.keyring` for
+Ceph's default lookup. Set the pool list to match your deployment. An empty
+list permits all accessible pools. Use this collector with one Ceph cluster
+per exporter and unambiguous libvirt RBD sources of the form `pool/image`.
+Namespaced images, inactive domains and non-RBD disks are not queried.
+
+The first scrape starts a background scan. Later scrapes serve the last
+completed scan and trigger a new one when due. Only one scan runs at a time.
+Each command has its own timeout. Disks without valid fast-diff are skipped
+to avoid expensive object scans. Failed or skipped disks have no usage
+samples in the new scan. Monitor both error counts and the timestamp.
+
+Metric | Meaning
+---|---
+`libvirt_domain_rbd_used_bytes` | Image usage from `rbd du --merge-snapshots`, including snapshots, before replication. This cannot measure guest filesystem free space.
+`libvirt_domain_rbd_provisioned_bytes` | Logical image size
+`libvirt_domain_rbd_snapshot_count` | Image snapshot count
+`libvirt_domain_rbd_collector_disks` | Active RBD disks discovered on the host
+`libvirt_domain_rbd_collector_skipped` | Disks skipped by filters or fast-diff checks
+`libvirt_domain_rbd_collector_errors` | Disks with failed queries
+`libvirt_domain_rbd_last_update_timestamp_seconds` | Completion time of the latest scan, including partial scans
+
+The three disk gauges use `host`, `domain`, `instanceId`, `instanceName`,
+`projectId`, `projectName`, `target_device`, `pool` and `image`. The other
+gauges use only `host`. When moving from a node_exporter textfile collector,
+verify the new series first, then switch dashboard and alert job selectors
+to the libvirt exporter and retire the old collector. To count a shared
+image once per cluster, select one job and group by pool and image.
+
+```promql
+sum by (pool) (
+  max by (pool, image) (libvirt_domain_rbd_used_bytes{job="libvirt"})
+)
+```
 
 
 ## metrics

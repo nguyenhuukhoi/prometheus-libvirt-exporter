@@ -16,7 +16,7 @@ import (
 )
 
 var (
-	logger *zap.Logger
+	logger = zap.NewNop()
 
 	libvirtUpDesc = prometheus.NewDesc(
 		prometheus.BuildFQName("libvirt", "", "up"),
@@ -192,6 +192,7 @@ type domainMeta struct {
 type LibvirtExporter struct {
 	uri    string
 	driver libvirt.ConnectURI
+	rbd    *rbdCollector
 }
 
 // NewLibvirtExporter creates a new Prometheus exporter for libvirt.
@@ -243,21 +244,25 @@ func DomainsFromLibvirt(l *libvirt.Libvirt) ([]domainMeta, error) {
 
 // Collect scrapes Prometheus metrics from libvirt.
 func (e *LibvirtExporter) Collect(ch chan<- prometheus.Metric) {
-	CollectFromLibvirt(ch, e.uri, e.driver)
+	e.collect(ch)
 }
 
 // CollectFromLibvirt obtains Prometheus metrics from all domains in a
 // libvirt setup.
 func CollectFromLibvirt(ch chan<- prometheus.Metric, uri string, driver libvirt.ConnectURI) (err error) {
+	return (&LibvirtExporter{uri: uri, driver: driver}).collect(ch)
+}
+
+func (e *LibvirtExporter) collect(ch chan<- prometheus.Metric) (err error) {
 	var conn net.Conn
-	if conn, err = net.DialTimeout("unix", uri, 5*time.Second); err != nil {
+	if conn, err = net.DialTimeout("unix", e.uri, 5*time.Second); err != nil {
 		logger.Error("failed to dial libvirt", zap.Error(err))
 		return err
 	}
 	defer conn.Close()
 
 	l := libvirt.New(conn)
-	if err = l.ConnectToURI(driver); err != nil {
+	if err = l.ConnectToURI(e.driver); err != nil {
 		logger.Error("failed to connect", zap.Error(err))
 		return err
 	}
@@ -277,6 +282,9 @@ func CollectFromLibvirt(ch chan<- prometheus.Metric, uri string, driver libvirt.
 		host)
 
 	domains, err := DomainsFromLibvirt(l)
+	if err == nil && e.rbd != nil {
+		e.rbd.collect(ch, host, domains)
+	}
 
 	domainNumber := len(domains)
 	ch <- prometheus.MustNewConstMetric(
@@ -550,6 +558,11 @@ func (e *LibvirtExporter) Describe(ch chan<- *prometheus.Desc) {
 	ch <- libvirtDomainVcpuTimeDesc
 	ch <- libvirtDomainVcpuWaitDesc
 	ch <- libvirtDomainVcpuDelayDesc
+	if e.rbd != nil {
+		for _, desc := range rbdDescriptors {
+			ch <- desc
+		}
+	}
 }
 
 func main() {
@@ -562,11 +575,18 @@ func main() {
 		libvirtURI    = flag.String("libvirt.uri", "/var/run/libvirt/libvirt-sock-ro", "Libvirt URI from which to extract metrics.")
 		driver        = flag.String("libvirt.driver", string(libvirt.QEMUSystem), fmt.Sprintf("Available drivers: %s (Default), %s, %s and %s ", libvirt.QEMUSystem, libvirt.QEMUSession, libvirt.XenSystem, libvirt.TestDefault))
 	)
+	rbd := registerRBDFlags(flag.CommandLine)
 	flag.Parse()
 
 	exporter, err := NewLibvirtExporter(*libvirtURI, libvirt.ConnectURI(*driver))
 	if err != nil {
 		panic(err)
+	}
+	if rbd.enabled {
+		exporter.rbd, err = newRBDCollector(*rbd)
+		if err != nil {
+			logger.Fatal("invalid Ceph RBD configuration", zap.Error(err))
+		}
 	}
 	prometheus.MustRegister(exporter)
 
