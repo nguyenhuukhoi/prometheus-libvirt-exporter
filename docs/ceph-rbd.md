@@ -1,0 +1,239 @@
+# Monitor Ceph RBD disks with the libvirt exporter
+
+Run one exporter on each compute host. The exporter reads the domain XML
+through libvirt and runs the Ceph `rbd` CLI locally. It needs no guest
+agent, Python collector or node_exporter for these metrics. The existing
+libvirt collectors remain enabled.
+
+**What the graph measures.** Each sample describes an RBD image attached
+to an active domain. Usage includes snapshots merged by `rbd du` and
+excludes replication overhead. A 20 GiB image reporting 5 GiB used gives
+25% RBD usage. It does not imply that the guest has 15 GiB free. Snapshots
+can push this ratio above 100%. Use filesystem metrics for guest disk-full
+alerts. Unattached volumes and powered-off domains are outside this view.
+
+## 1. Check the compute host
+
+Build from the repository root on a Linux build machine and install the
+binary on the compute. Keep the previous binary and service configuration
+until you have verified the new endpoint.
+
+```sh
+go test -mod=vendor ./...
+go build -mod=vendor -o prometheus-libvirt-exporter .
+./prometheus-libvirt-exporter -h
+sudo install -m 0755 prometheus-libvirt-exporter /usr/local/bin/prometheus-libvirt-exporter-rbd
+```
+
+Install a compatible Ceph client on the compute (for example, the
+`ceph-common` package on Ubuntu). Verify that the service account can
+access the libvirt read-only socket and reach the Ceph monitors and OSDs.
+The examples use an existing Linux account named `libvirt-exporter`.
+
+For Kolla-Ansible, identify the Nova and Cinder pool names on the deployment
+node. Then inspect an active domain on the compute. Adjust container names
+and the container runtime for your deployment.
+
+```sh
+# Deployment node
+sudo grep -E '^ceph_(nova|cinder)_pool_name:' /etc/kolla/globals.yml
+
+# Compute host
+sudo docker exec nova_libvirt virsh list
+sudo docker exec nova_libvirt virsh domblklist instance-00000001 --details
+sudo docker exec nova_libvirt virsh dumpxml instance-00000001 | grep 'source protocol=.rbd'
+```
+
+Look for a source such as `<source protocol='rbd' name='volumes/volume-UUID'/>`.
+Replace `volumes,vms` throughout this guide with the actual pools, for
+example `volumes,vms`. Only `pool/image` sources are supported.
+Pool and image names may contain ASCII letters, digits, dots, underscores
+and hyphens and may not begin with a hyphen. Namespace paths are skipped.
+Use a single Ceph cluster per exporter. The exporter does not select
+clusters by monitor address or libvirt secret.
+
+**Kolla containers have separate filesystems.** A working `rbd` inside
+`nova_compute` does not provide the CLI or credentials to a host service.
+For a containerized exporter, supply a compatible image with the CLI,
+mount the libvirt socket at the configured path, and mount the Ceph
+configuration and keyring read-only. The bundled Alpine image lacks the CLI.
+
+## 2. Prepare read-only Ceph access
+
+Ask the Ceph administrator for a dedicated client. For example, on the
+Ceph administration host, create a new client for two pools and write its
+keyring to a restricted file. Adapt pool names before running the command.
+The [Ceph user management guide](https://docs.ceph.com/en/squid/rados/operations/user-management/)
+describes the read-only RBD profile. It can read image data, so restrict
+the client to the required pools and protect the keyring accordingly.
+
+```sh
+umask 077
+ceph auth get-or-create client.metrics \
+  mon 'allow r' \
+  osd 'profile rbd-read-only pool=volumes, profile rbd-read-only pool=vms' \
+  -o ceph.client.metrics.keyring
+```
+
+Use your secret deployment mechanism to place the keyring at
+`/etc/ceph/ceph.client.metrics.keyring` on each compute, readable only
+by root and the exporter account (for example, root-owned with a dedicated
+service group and mode 0640). Provide the matching `/etc/ceph/ceph.conf`.
+Keep secrets out of Git, command arguments and logs. The `--ceph.pools`
+filter limits discovery and does not grant or restrict Ceph permissions.
+
+Test as the service account with one real image from the XML.
+
+```sh
+image=volumes/volume-UUID
+rbd_read() {
+  sudo -u libvirt-exporter rbd --conf /etc/ceph/ceph.conf \
+    --id metrics --keyring /etc/ceph/ceph.client.metrics.keyring "$@"
+}
+sudo -u libvirt-exporter test -r /var/run/libvirt/libvirt-sock-ro
+rbd_read info "$image" --format json
+```
+
+Check that `features` contains `fast-diff` and `flags` is empty before
+running the next command. Without fast-diff, a usage query can scan many
+objects. See the [Ceph rbd manual](https://docs.ceph.com/en/squid/man/8/rbd/).
+
+```sh
+rbd_read du "$image" --format json --merge-snapshots
+```
+
+Expect one image row with the same ID and size as reported by `info`.
+The exporter uses `used_size` and `provisioned_size` in bytes and reads
+`snapshot_count` from `info`.
+
+## 3. Start a trial endpoint
+
+Save this example as `/etc/systemd/system/libvirt-exporter-rbd.service`.
+It binds to loopback on a separate port for the initial check. Choose an
+unused port. Use the compute management address and permit Prometheus
+access when ready for remote scraping.
+
+```ini
+[Unit]
+Description=Prometheus libvirt exporter with Ceph RBD usage
+After=network-online.target
+
+[Service]
+User=libvirt-exporter
+ExecStart=/usr/local/bin/prometheus-libvirt-exporter-rbd \
+  --web.listen-address=127.0.0.1:19000 \
+  --libvirt.uri=/var/run/libvirt/libvirt-sock-ro \
+  --collector.ceph-rbd \
+  --ceph.conf=/etc/ceph/ceph.conf \
+  --ceph.user=metrics \
+  --ceph.keyring=/etc/ceph/ceph.client.metrics.keyring \
+  --ceph.pools=volumes,vms \
+  --ceph.refresh-interval=10m \
+  --ceph.timeout=20s
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`--ceph.user` takes the ID without `client.`. Omitting the keyring flag
+uses the Ceph client lookup rules. Omitting the pool list allows all
+accessible pools. Refresh interval and command timeout must be positive.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl start libvirt-exporter-rbd
+curl -fsS http://127.0.0.1:19000/metrics | grep '^libvirt_up'
+# Repeat after the first background scan completes.
+curl -fsS http://127.0.0.1:19000/metrics | grep '^libvirt_domain_rbd_'
+sudo journalctl -u libvirt-exporter-rbd -n 30 --no-pager
+```
+
+The first successful libvirt scrape starts a scan. Later scrapes return
+the last completed result while one scan runs in the background. The
+interval is measured between scan starts. Without scrapes there are no
+new scans. The timeout applies to each CLI call, so scanning many images
+can take longer than one timeout. Restarting clears the cache.
+
+## 4. Verify Prometheus and switch dashboards
+
+For production, use the existing libvirt scrape job with the new binary
+and flags, or add a separate job during validation. If using the trial
+service remotely, update its listen address first, reload systemd and
+restart the service. Replace the target below with the matching address.
+
+```yaml
+scrape_configs:
+  - job_name: libvirt
+    scrape_interval: 30s
+    static_configs:
+      - targets: ['compute01.example.org:19000']
+```
+
+Replace `libvirt` in these expressions with your actual job name. Compare
+the same pool, image and host against the CLI output within a refresh
+interval. The [metric reference](../README.md#optional-ceph-rbd-collector)
+lists all seven gauges and their labels.
+
+### Usage per attached disk in percent
+
+```promql
+100 * libvirt_domain_rbd_used_bytes{job="libvirt"}
+  / (libvirt_domain_rbd_provisioned_bytes{job="libvirt"} > 0)
+```
+
+### Used GiB per pool, counting shared images once
+
+Scope the query to one cluster. The timestamp filter below drops hosts
+whose last scan is older than 25 minutes with the default 10-minute interval.
+
+```promql
+sum by (pool) (
+  max by (pool, image) (
+    libvirt_domain_rbd_used_bytes{job="libvirt"}
+    and on (job, instance)
+    (time() - libvirt_domain_rbd_last_update_timestamp_seconds{job="libvirt"} < 1500)
+  )
+) / 1024^3
+```
+
+### Check collection health
+
+```promql
+libvirt_domain_rbd_collector_errors{job="libvirt"}
+  + libvirt_domain_rbd_collector_skipped{job="libvirt"}
+```
+
+A recent timestamp can still represent a partial scan. Monitor errors,
+skips and missing timestamps separately. Allow for the first scan after
+a restart. For example, find reachable targets with no completed scan.
+
+```promql
+(up{job="libvirt"} == 1)
+  unless on (job, instance)
+  libvirt_domain_rbd_last_update_timestamp_seconds{job="libvirt"}
+```
+
+If migrating from a node_exporter textfile collector, compare counts by
+host and a few image values across both jobs. Update all RBD panel and
+alert selectors, including timestamp filters, to the new job. Retire the
+old timer and its generated RBD textfile only after verification. Leave
+unrelated node_exporter metrics in place. Avoid scraping two exporters
+for the same libvirt metrics after cutover.
+
+## Troubleshooting and rollback
+
+| Symptom | Check |
+|---|---|
+| No RBD metrics | Confirm the flag, a successful libvirt scrape and a completed scan. Check service logs. |
+| Zero disks | Check active domains and their XML. Only disks with device `disk` and protocol `rbd` qualify. |
+| Skipped disks | Check the pool filter, source syntax, fast-diff and image flags. |
+| Query errors | Repeat both CLI calls as the service user. Check PATH, keyring, permissions, CLI JSON fields and connectivity. |
+| Stale data | Check target health, scrape frequency and scan duration. An in-progress scan retains the previous result. |
+
+To end the trial, stop the separate service and remove its test scrape
+target. For an existing service, remove `--collector.ceph-rbd`, reload
+systemd if the unit changed and restart the exporter. Restore the previous
+job selectors and textfile collector if rolling back a migration. No VM
+restart or Ceph image feature change is needed.

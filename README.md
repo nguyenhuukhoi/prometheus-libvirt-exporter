@@ -5,7 +5,8 @@
 > (MIT License) and is maintained separately.
 >
 > Added in this fork: per-vCPU scheduler metrics (delay, wait, time) and the
-> `libvirt_domain_stat_memory_disk_caches_bytes` metric.
+> `libvirt_domain_stat_memory_disk_caches_bytes` metric, plus optional
+> [Ceph RBD usage monitoring](docs/ceph-rbd.md).
 
 prometheus-libvirt-exporter for host and vm metrics exposed for prometheus, written in Go with pluggable metric collectors.
 By default, this exporter listens on TCP port 9000,Path '/metrics',to expose metrics.vm's tags contain userId,userName,ProjectId,ProjectName.
@@ -38,6 +39,9 @@ By default, this exporter listens on TCP port 9000,Path '/metrics',to expose met
 ./prometheus-libvirt-exporter -h
 
 ## Optional Ceph RBD collector
+
+See the [Ceph RBD setup guide](docs/ceph-rbd.md) for Kolla-Ansible,
+client permissions, systemd, PromQL, migration and troubleshooting.
 
 Build the whole Go package. Existing libvirt metrics are enabled as before.
 RBD collection is off by default and requires no guest agent. When enabled,
