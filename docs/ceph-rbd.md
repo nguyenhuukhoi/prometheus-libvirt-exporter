@@ -413,8 +413,17 @@ Once the checks pass, installation is complete. For a new scrape job, continue t
 
 ## Option B (Docker)
 
-Run the exporter in Docker on the compute. No host Go installation,
-exporter binary or host Ceph packages are required.
+Run these commands on the compute host. Choose **one** installation method.
+
+| Method | What you need | Who starts the container? |
+| --- | --- | --- |
+| [Automatic](#b4a-automatic-installation) for a new container | Ceph-enabled image and `install.sh` on the compute | The script checks access, mounts the files, runs Docker and verifies startup. |
+| [Manual](#b4b-manual-installation) for a new or existing container | Ceph-enabled image only | You run the Docker commands with the UID/GID and mounts shown below. |
+
+**Both methods** follow steps 1–3 to get the image, identify the user and
+prepare the Ceph files. In step 4, run **only** the method you chose.
+Finish with step 5 to verify disk usage. Neither method requires Go or
+Ceph packages on the host.
 
 ### 1. Select and check one image
 
@@ -441,18 +450,9 @@ image='registry.example.com/monitoring/prometheus-libvirt-exporter:VERSION-ceph'
 sudo docker pull "$image"
 ```
 
-`docker pull` only downloads the image. It does not create a container
-or copy `install.sh` onto the compute.
-You can use the image without cloning the repository.
-
-**Next, skip B1b and run B1c.** Complete steps 2 and 3 in the same Bash
-session so you keep `$image` and the UID/GID variables. In step 4, choose
-one way to start the exporter.
-
-| What do you want to do? | Which commands should you run? |
-| --- | --- |
-| Use Docker directly or replace an existing container | **B4b**. Run `docker run` with the UID/GID from step 2. No script download is needed. |
-| Use a script to start a new container | **B4a**. Download `install.sh` on the compute. The script detects the Kolla UID/GID, checks access and runs Docker for you. |
+The image is now on the compute. Skip the build and continue with **B1c**.
+For automatic installation, you will get `install.sh` in step 4.
+For manual installation, you need no script or source checkout.
 
 #### B1b. Build the Ceph image from source
 
@@ -667,26 +667,20 @@ YAML
 
 ### 4. Start or replace the container
 
-Choose **B4a** to install a new container with the script. For direct
-`docker run` commands or to replace a container, skip to **B4b**.
-After your chosen procedure, go to step 5.
+Run **B4a or B4b**, never both. Keep the Bash session from steps 1–3 open.
 
-Run the check first. Continue only if it succeeds. The installer tests
-libvirt and runs `rbd info` on at most one eligible disk per cluster.
-A warning about unverified image access requires a real scrape later.
-For TLS or authentication add `--web-config /etc/libvirt-exporter/web.yml`
-to both commands. With this option the startup check verifies the listener
-only. Verify authenticated metrics yourself.
+#### B4a. Automatic installation
 
-#### B4a. New container with install.sh
+Use this method for a **new container**. Run `install.sh` on the compute
+host. It detects Kolla's UID/GID, checks libvirt and Ceph access, mounts
+the socket and configuration, and starts the container. You still need
+the GID in step 3 to set file permissions.
 
-`install.sh` runs on the compute host, outside the container.
-
-- **If you built the image in B1b**, stay in the repository directory.
-  It already contains `install.sh`. Skip the download below.
-- **If you pulled the image in B1a** and need the script, download just that
-  file below. Replace `COMMIT_SHA` with the Git commit used to build your
-  image. Ask the image publisher for that commit if needed, or use B4b.
+**Get the script.** If you built from source, stay in the repository
+directory and skip the download. If you pulled the image, replace
+`COMMIT_SHA` with the Git commit used to build it and download the script
+below. If you only have the image and cannot get the matching script,
+use [manual installation](#b4b-manual-installation).
 
 ```bash
 revision='COMMIT_SHA'
@@ -695,16 +689,20 @@ curl -fsSL "https://raw.githubusercontent.com/nguyenhuukhoi/prometheus-libvirt-e
   -o install.sh && chmod 0755 install.sh
 ```
 
-From the directory containing `install.sh`, check access before starting
-the container. The script uses host networking, a read-only socket and
-a read-only configuration mount.
+**Check access.** Run this from the directory containing `install.sh`.
+It checks libvirt and runs `rbd info` on at most one eligible disk per
+cluster without starting a persistent container. Stop if the check fails.
+
+For TLS or authentication, add `--web-config /etc/libvirt-exporter/web.yml`
+to both script commands. The startup check then verifies only the listener.
+Use the configured credentials in step 5.
 
 ```bash
 sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
   --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
 ```
 
-If the check passes, start one container.
+**Start the exporter.** The script repeats the checks before starting Docker.
 
 ```bash
 sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
@@ -715,15 +713,18 @@ The script uses `ss` and `curl` on the host. It sets the restart policy to
 `unless-stopped` after verification. If the image flag is omitted it uses
 `prometheus-libvirt-exporter:local-ceph`.
 
-**If B4a succeeded, skip to step 5.**
+**Continue to step 5. Skip B4b.**
 
-#### B4b. Existing container or manual deployment
+#### B4b. Manual installation
 
-Preserve existing web flags and mount the corresponding certificates if required.
+Use this method for a **new container or a replacement**. You do not need
+`install.sh`. The commands use `$image` from step 1, `$exporter_user` from
+step 2 and the Ceph files from step 3. Preserve existing web flags and
+mount the corresponding certificates if required.
 
-Test the image and its mounts before replacing the current service.
-This exits without opening port 9000. An image access warning means the
-cluster still needs verification with an eligible running VM.
+**Check access.** This temporary container checks libvirt and Ceph, then
+exits without opening port 9000. Stop if the check fails. If no eligible
+image was available, verify access with a running VM in step 5.
 
 ```sh
 sudo docker run --rm --network host --read-only \
