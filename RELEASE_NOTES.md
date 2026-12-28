@@ -103,5 +103,7 @@ rotation, certificates and Prometheus scrape settings.
 
 The project uses vendored dependencies and GoReleaser v2 for Linux
 amd64 and arm64 archives and DEB, RPM and APK packages. CI covers Go
-1.26 and 1.27. The non-root Docker build has a separate `ceph` target
-that includes the RBD CLI.
+1.26 and 1.27. The non-root Docker `ceph` target now defaults to Squid
+(19.x). To retain Reef (18.x), build with `--build-arg CEPH_RELEASE=reef`.
+Tentacle (20.x) is also available. Optionally pin `CEPH_VERSION` to a
+published client or package version. See the [build examples](docs/ceph-rbd.md#b2-build-the-ceph-image-from-source).

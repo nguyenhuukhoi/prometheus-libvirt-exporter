@@ -38,5 +38,26 @@ jobs:
       - run: |
           docker build -f docker/Dockerfile --build-arg REVISION="$GITHUB_SHA" -t exporter:test .
           docker run --rm exporter:test --help
-          docker build -f docker/Dockerfile --target ceph --build-arg REVISION="$GITHUB_SHA" -t exporter:ceph .
-          docker run --rm --entrypoint rbd exporter:ceph --version
+  ceph-image:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [reef, squid, tentacle]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and verify the Ceph client tools
+        env:
+          RELEASE: ${{ matrix.release }}
+        run: |
+          args=()
+          if [[ "$RELEASE" != squid ]]; then
+            args+=(--build-arg "CEPH_RELEASE=$RELEASE")
+          fi
+          docker build -f docker/Dockerfile --target ceph "${args[@]}" \
+            --build-arg REVISION="$GITHUB_SHA" -t exporter:ceph .
+          docker run --rm --network none exporter:ceph --version
+          for tool in rbd ceph-conf; do
+            docker run --rm --network none --read-only --entrypoint "$tool" \
+              exporter:ceph --version | grep -F " $RELEASE "
+          done

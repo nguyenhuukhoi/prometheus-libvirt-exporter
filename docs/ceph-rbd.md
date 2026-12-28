@@ -307,17 +307,51 @@ This path requires neither Git nor Go on the compute.
 
 ### B2. Build the Ceph image from source
 
-Build from the [cloned repository](#clone-the-source-on-the-build-machine)
-on a Docker host. Use the `ceph` target
-to include both Ceph tools. The default scratch image supports libvirt
-only. With Kolla hosts where the default Docker bridge is disabled,
-use `--network=host` during the build as shown here.
+From the [cloned repository](#clone-the-source-on-the-build-machine),
+build the `ceph` target to include both `rbd` and `ceph-conf`. The default
+scratch image supports libvirt only. These build arguments select the
+client inside the image. They leave the Ceph cluster and host packages
+unchanged. Use one client release per image, including when monitoring
+multiple clusters.
+
+| `CEPH_RELEASE` | Client series | Runtime base | Tested client on linux/amd64 |
+| --- | --- | --- | --- |
+| `reef` | 18.x | [Debian 13](https://packages.debian.org/trixie/ceph-common) | 18.2.7 |
+| `squid` (default) | 19.x | [Ubuntu 24.04](https://packages.ubuntu.com/noble-updates/ceph-common) | 19.2.3 |
+| `tentacle` | 20.x | [Ubuntu 26.04](https://packages.ubuntu.com/resolute/ceph-common) | 20.2.0 |
+
+Set `release` to the desired series. Without `CEPH_VERSION`, a fresh
+build selects the latest matching package in the distribution repositories.
+The example uses host networking because some Kolla hosts disable the
+Docker bridge. On a standard Docker host you can omit `--network=host`.
 
 ```sh
-image="libvirt-exporter:ceph-$(git rev-parse --short HEAD)"
+release=squid
+image="libvirt-exporter:$(git rev-parse --short HEAD)-$release"
 sudo docker build --network=host -f docker/Dockerfile --target ceph \
+  --build-arg CEPH_RELEASE="$release" \
   --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
 ```
+
+To pin a specific client, pass the upstream version or the full package
+version. For example, `19.2.3` allows distribution updates to that patch
+release, while `19.2.3-0ubuntu0.24.04.3` selects one Ubuntu package build.
+The requested version must exist for the selected release and architecture.
+An unavailable version fails the build and lists the available packages.
+
+```sh
+image="libvirt-exporter:$(git rev-parse --short HEAD)-squid-19.2.3"
+sudo docker build --network=host -f docker/Dockerfile --target ceph \
+  --build-arg CEPH_RELEASE=squid --build-arg CEPH_VERSION=19.2.3 \
+  --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
+```
+
+With Task, use `CEPH_RELEASE=squid CEPH_VERSION=19.2.3 task docker`.
+The Ceph image tag for this command is `prometheus-libvirt-exporter:local-ceph`.
+Build arguments apply during the build only. For a registry deployment,
+pull a tag or digest containing the desired client. To check the exact
+installed package revision, run
+`sudo docker run --rm --network none --entrypoint dpkg-query "$image" -W ceph-common`.
 
 ### Verify the image on the compute
 
