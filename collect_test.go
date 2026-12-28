@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/digitalocean/go-libvirt"
@@ -15,7 +16,7 @@ import (
 
 type fixtureClient struct {
 	domainClient
-	calls    int
+	calls    atomic.Int32
 	fallback bool
 }
 
@@ -32,13 +33,19 @@ func (f *fixtureClient) DomainGetInfo(d libvirt.Domain) (uint8, uint64, uint64, 
 	if d.ID < 0 {
 		return 5, 6, 0, 2, 0, nil
 	}
+	if !f.fallback {
+		panic("unexpected info RPC")
+	}
 	return 1, 6, 4, 2, 1500000000, nil
 }
 func (f *fixtureClient) DomainMemoryStats(libvirt.Domain, uint32, uint32) ([]libvirt.DomainMemoryStat, error) {
+	if !f.fallback {
+		panic("unexpected memory RPC")
+	}
 	return []libvirt.DomainMemoryStat{{Tag: int32(libvirt.DomainMemoryStatUsable), Val: 2}}, nil
 }
 func (f *fixtureClient) ConnectGetAllDomainStats(d []libvirt.Domain, stats, flags uint32) ([]libvirt.DomainStatsRecord, error) {
-	f.calls++
+	f.calls.Add(1)
 	if f.fallback && len(d) == 0 {
 		return nil, errors.New("batch unsupported")
 	}
@@ -46,15 +53,24 @@ func (f *fixtureClient) ConnectGetAllDomainStats(d []libvirt.Domain, stats, flag
 	add := func(k string, v any) {
 		r.Params = append(r.Params, libvirt.TypedParam{Field: k, Value: libvirt.TypedParamValue{D: typedParamULLong, I: v}})
 	}
+	if stats&uint32(libvirt.DomainStatsBlock) != 0 {
+		add("balloon.current", uint64(4))
+		add("balloon.maximum", uint64(6))
+		add("balloon.usable", uint64(2))
+		add("block.7.name", "vda")
+		for n, k := range []string{"rd.reqs", "rd.bytes", "wr.reqs", "wr.bytes"} {
+			add("block.7."+k, uint64(n+1))
+		}
+		return []libvirt.DomainStatsRecord{r}, nil
+	}
 	add("vcpu.0.delay", uint64(250000000))
 	add("vcpu.0.wait", uint64(100000000))
 	add("vcpu.0.time", uint64(2000000000))
 	if !f.fallback {
 		add("net.3.name", "tap0")
-		add("block.7.name", "vda")
-		for n, k := range []string{"rd.reqs", "rd.bytes", "wr.reqs", "wr.bytes"} {
-			add("block.7."+k, uint64(n+1))
-		}
+		add("cpu.time", uint64(1500000000))
+		add("state.state", int32(1))
+		add("vcpu.current", uint32(2))
 		for n, k := range []string{"rx.bytes", "rx.pkts", "rx.errs", "rx.drop", "tx.bytes", "tx.pkts", "tx.errs", "tx.drop"} {
 			add("net.3."+k, int64(n+5))
 		}
@@ -78,8 +94,8 @@ func TestBatchAndFallback(t *testing.T) {
 		f := &fixtureClient{fallback: fallback}
 		out := make(chan prometheus.Metric, 100)
 		failures, err := (&LibvirtExporter{}).collectDomains(out, f, "compute")
-		if failures != 1 || err != nil || f.calls != map[bool]int{false: 1, true: 2}[fallback] {
-			t.Fatalf("failures %d err %v calls %d", failures, err, f.calls)
+		if failures != 1 || err != nil || f.calls.Load() != map[bool]int32{false: 2, true: 3}[fallback] {
+			t.Fatalf("failures %d err %v calls %d", failures, err, f.calls.Load())
 		}
 		close(out)
 		want := map[*prometheus.Desc]float64{

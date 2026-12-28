@@ -1,10 +1,11 @@
 package main
 
 import (
-	"github.com/digitalocean/go-libvirt"
-	"github.com/prometheus/client_golang/prometheus"
 	"strconv"
 	"strings"
+
+	"github.com/digitalocean/go-libvirt"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (

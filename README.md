@@ -48,10 +48,10 @@ for a static account. Do not grant manage privileges or Docker access.
 | `libvirt_exporter_scrape_success` | 1 on success, 0 on a failed or partial scrape |
 | `libvirt_exporter_scrape_errors` | Failed operations in this scrape, excluding recovered batch failures |
 
-The exporter reads the hostname once and requests vCPU, network and disk
-statistics in one batch. It joins records by UUID and device target, with
+The exporter reads the hostname once and requests state, CPU, memory, network and disk
+statistics in two concurrent batches. It joins records by UUID and device target, with
 individual RPCs as fallback. Missing or unsupported counters are omitted.
-Guest balloon statistics and domain info still use individual RPCs.
+The batch uses CPU time in nanoseconds from domstats. Domain XML is read on every scrape to capture metadata changes.
 Compare `libvirt_domains_number` with the number of state samples to
 identify domains lost during collection. Check RBD health separately.
 The libvirt socket has a 30 second deadline after dialing. The HTTP write

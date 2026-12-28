@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -103,17 +104,23 @@ func (e *LibvirtExporter) collectDomains(ch chan<- prometheus.Metric, l domainCl
 	ch <- prometheus.MustNewConstMetric(libvirtDomainNumbers, prometheus.GaugeValue, float64(len(domains)), host)
 	var failures int
 	var metadata []domainMeta
-	// Match by UUID, not response order. A migration may change the set of active VMs.
-	const groups = uint32(libvirt.DomainStatsVCPU | libvirt.DomainStatsBlock | libvirt.DomainStatsInterface)
+	// Overlap independent I/O groups with XML retrieval. Limit concurrency
+	// to two batch calls per host regardless of VM count.
 	batch := make(map[libvirt.UUID][]libvirt.TypedParam)
+	results := make(chan []libvirt.DomainStatsRecord, 2)
 	if len(domains) > 0 {
-		records, err := l.ConnectGetAllDomainStats(nil, groups, uint32(libvirt.ConnectGetAllDomainsStatsActive))
-		if err != nil {
-			logger.Warn("batch stats unavailable, using individual RPCs", zap.Error(err))
-		} else {
-			for _, r := range records {
-				batch[r.Dom.UUID] = r.Params
-			}
+		for _, groups := range []libvirt.DomainStatsTypes{
+			libvirt.DomainStatsState | libvirt.DomainStatsCPUTotal | libvirt.DomainStatsVCPU | libvirt.DomainStatsInterface,
+			libvirt.DomainStatsBalloon | libvirt.DomainStatsBlock,
+		} {
+			go func() {
+				records, err := l.ConnectGetAllDomainStats(nil, uint32(groups), uint32(libvirt.ConnectGetAllDomainsStatsActive))
+				if err != nil {
+					logger.Warn("batch stats unavailable, using individual RPCs", zap.Error(err))
+					records = nil
+				}
+				results <- records
+			}()
 		}
 	}
 	for _, d := range domains {
@@ -124,7 +131,16 @@ func (e *LibvirtExporter) collectDomains(ch chan<- prometheus.Metric, l domainCl
 			continue
 		}
 		metadata = append(metadata, m)
-		failures += collectDomain(ch, l, host, m, batch[d.UUID])
+	}
+	if len(domains) > 0 {
+		for range 2 {
+			for _, r := range <-results {
+				batch[r.Dom.UUID] = append(batch[r.Dom.UUID], r.Params...)
+			}
+		}
+	}
+	for _, m := range metadata {
+		failures += collectDomain(ch, l, host, m, batch[m.libvirtDomain.UUID])
 	}
 	if e.rbd != nil {
 		e.rbd.collect(ch, host, metadata)
@@ -134,32 +150,35 @@ func (e *LibvirtExporter) collectDomains(ch chan<- prometheus.Metric, l domainCl
 
 func collectDomain(ch chan<- prometheus.Metric, l domainClient, host string, m domainMeta, params []libvirt.TypedParam) int {
 	d := m.libvirtDomain
-	state, maxMem, mem, cpus, cpuTime, err := l.DomainGetInfo(d)
+	info, err := readStats(l, d, params)
 	if err != nil {
 		logger.Warn("domain info unavailable", zap.String("domain", d.Name), zap.Error(err))
 		return 1
 	}
 	labels := []string{m.domainName, m.instanceName, m.instanceId, m.flavorName, m.userName, m.userId, m.projectName, m.projectId, host}
-	ch <- prometheus.MustNewConstMetric(libvirtDomainState, prometheus.GaugeValue, float64(state), append(labels, domainState[libvirt_schema.DomainState(state)])...)
-	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoMaxMemDesc, prometheus.GaugeValue, float64(maxMem)*1024, labels...)
-	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoMemoryDesc, prometheus.GaugeValue, float64(mem)*1024, labels...)
-	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoNrVirtCpuDesc, prometheus.GaugeValue, float64(cpus), labels...)
-	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoCpuTimeDesc, prometheus.CounterValue, float64(cpuTime)/1e9, labels...)
+	ch <- prometheus.MustNewConstMetric(libvirtDomainState, prometheus.GaugeValue, float64(info.state), append(labels, domainState[libvirt_schema.DomainState(info.state)])...)
+	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoMaxMemDesc, prometheus.GaugeValue, float64(info.maxMem)*1024, labels...)
+	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoMemoryDesc, prometheus.GaugeValue, float64(info.mem)*1024, labels...)
+	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoNrVirtCpuDesc, prometheus.GaugeValue, float64(info.cpus), labels...)
+	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoCpuTimeDesc, prometheus.CounterValue, float64(info.cpuTime)/1e9, labels...)
 	if d.ID < 0 {
 		return 0
 	}
 	failures := 0
 	fail := func(op string, err error) { failures++; logger.Warn(op, zap.String("domain", d.Name), zap.Error(err)) }
-	if len(params) == 0 {
+	if !slices.ContainsFunc(params, func(p libvirt.TypedParam) bool { return strings.HasPrefix(p.Field, "vcpu.") }) {
 		records, err := l.ConnectGetAllDomainStats([]libvirt.Domain{d}, uint32(libvirt.DomainStatsVCPU), 0)
 		if err != nil {
 			fail("vCPU stats unavailable", err)
 		} else if len(records) > 0 {
-			params = records[0].Params
+			params = append(params, records[0].Params...)
 		}
 	}
 	emitVCPU(ch, params, labels)
-	stats, err := l.DomainMemoryStats(d, domainMemoryStatsMax, 0)
+	stats := info.balloon
+	if len(stats) == 0 {
+		stats, err = l.DomainMemoryStats(d, domainMemoryStatsMax, 0)
+	}
 	if err != nil {
 		fail("memory stats unavailable", err)
 	} else {
@@ -189,12 +208,12 @@ func collectDomain(ch chan<- prometheus.Metric, l domainClient, host string, m d
 		}
 		values, ok := devices.counters("net", target, netFields)
 		if !ok {
-			a, b, c, drops, tx, pkts, errs, txDrops, err := l.DomainInterfaceStats(d, target)
+			rxBytes, rxPackets, rxErrors, rxDrops, txBytes, txPackets, txErrors, txDrops, err := l.DomainInterfaceStats(d, target)
 			if err != nil {
 				fail(fmt.Sprintf("network stats unavailable for %s", target), err)
 				continue
 			}
-			values = []int64{a, b, c, drops, tx, pkts, errs, txDrops}
+			values = []int64{rxBytes, rxPackets, rxErrors, rxDrops, txBytes, txPackets, txErrors, txDrops}
 		}
 		emitDevice(ch, append(labels, iface.Source.Bridge, target), netFields, values)
 	}
