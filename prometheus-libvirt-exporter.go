@@ -312,6 +312,7 @@ func (e *LibvirtExporter) Describe(ch chan<- *prometheus.Desc) {
 func main() {
 	promversion.Version, promversion.Revision = version, revision
 	app := kingpin.New("prometheus-libvirt-exporter", "Export libvirt domain metrics for Prometheus.")
+	check := app.Flag("check-config", "Check web, libvirt and optional Ceph access, then exit without listening.").Bool()
 	uri := app.Flag("libvirt.uri", "Libvirt socket path.").Default("/var/run/libvirt/libvirt-sock-ro").String()
 	driver := app.Flag("libvirt.driver", "Libvirt connection driver.").Default(string(libvirt.QEMUSystem)).String()
 	rbd := registerRBDFlags(app)
@@ -329,6 +330,9 @@ func main() {
 			exporter, err := NewLibvirtExporter(*uri, libvirt.ConnectURI(*driver))
 			if err != nil {
 				return nil, err
+			}
+			if *check {
+				return nil, checkConfig(os.Stdout, exporter, *b.FlagConfig.WebConfigFile, *rbd)
 			}
 			if rbd.enabled {
 				exporter.rbd, err = newRBDSource(*rbd)
@@ -350,7 +354,7 @@ func main() {
 		logger.Error("invalid arguments", "err", err)
 		os.Exit(1)
 	}
-	if err := runner.Run(); err != nil {
+	if err := runner.Run(); err != nil && err != errCheckPassed {
 		logger.Error("exporter failed", "err", err)
 		os.Exit(1)
 	}

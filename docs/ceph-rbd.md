@@ -55,9 +55,45 @@ fi
 Continue only if the socket check prints OK. This checks the file type
 only. Verify the exporter's access later with `libvirt_exporter_scrape_success`.
 
+**Kolla**. Check UID resolution before creating a user. Replace
+`docker` with `podman` if appropriate. These checks assume the host
+and container share the same UID namespace.
+
+```sh
+if id libvirt-exporter >/dev/null 2>&1; then
+  sudo docker exec nova_libvirt getent passwd "$(id -u libvirt-exporter)"
+fi
+monitor_uid=$(sudo docker exec nova_libvirt id -u prometheus) &&
+  getent passwd "$monitor_uid"
+```
+
+An empty first lookup with an existing host account can explain
+`Failed to find user record for uid`. The second lookup identifies
+who already owns the candidate UID on the host. Confirm the UID is
+appropriate for monitoring and unused before creating a new account.
+If the host account already has a different UID, preserve it and arrange
+a matching identity in the managed libvirt image or provision a separate
+monitoring account. Avoid editing a running container. The Linux account
+and the Ceph client ID are independent.
+
+For a **new Kolla account** with an approved, free UID only, run
+
+```sh
+sudo useradd --system --uid "$monitor_uid" --user-group --no-create-home \
+  --shell /usr/sbin/nologin libvirt-exporter
+```
+
+For **native libvirt only**, create the local account if missing.
+
 ```sh
 id libvirt-exporter >/dev/null 2>&1 || sudo useradd --system --user-group --no-create-home \
   --shell /usr/sbin/nologin libvirt-exporter
+```
+
+For both environments, confirm the account and create the directories.
+Use the actual monitoring group if it differs.
+
+```sh
 id libvirt-exporter
 sudo install -d -o root -g libvirt-exporter -m 0750 \
   /etc/libvirt-exporter /etc/libvirt-exporter/ceph
@@ -250,6 +286,22 @@ sudo apt-get install --no-install-recommends ceph-common
 sudo -u libvirt-exporter rbd --version
 sudo -u libvirt-exporter ceph-conf -c /etc/libvirt-exporter/ceph/primary.conf \
   -n client.libvirt-exporter --lookup mon_host
+```
+
+Before installing, test the newly built binary from the checkout.
+Include `--web-config /etc/libvirt-exporter/web.yml` if applicable.
+
+```sh
+sudo bash install.sh --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
+```
+
+This checks access without starting another exporter. For a fresh systemd
+installation, you can instead use the [installer](../README.md#check-access-and-install-on-a-linux-compute)
+without `--check-only` and skip manual installation and unit creation.
+
+For a manual installation or upgrade, copy the tested binary into /opt.
+
+```sh
 sudo install -d -m 0755 /opt/prometheus-libvirt-exporter
 sudo install -m 0755 prometheus-libvirt-exporter \
   /opt/prometheus-libvirt-exporter/prometheus-libvirt-exporter
@@ -387,6 +439,20 @@ No host Ceph packages are required. The process uses the
 same numeric UID and GID as the monitoring account. Mount only the socket
 and the dedicated exporter configuration. Preserve existing web flags and
 mount the corresponding certificates if required.
+
+Test the image and its mounts before replacing the current service.
+This exits without opening port 9000. An image access warning means the
+cluster still needs verification with an eligible running VM.
+
+```sh
+sudo docker run --rm --network host --read-only \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --user "$(id -u libvirt-exporter):$(id -g libvirt-exporter)" \
+  --mount type=bind,src=/run/libvirt/libvirt-sock-ro,dst=/run/libvirt/libvirt-sock-ro,readonly \
+  --mount type=bind,src=/etc/libvirt-exporter,dst=/etc/libvirt-exporter,readonly \
+  "$image" --check-config --libvirt.uri=/run/libvirt/libvirt-sock-ro \
+  --collector.ceph-rbd --ceph.config.file=/etc/libvirt-exporter/clusters.yml
+```
 
 If switching from Option A, run
 `sudo systemctl disable --now prometheus-libvirt-exporter` first. If

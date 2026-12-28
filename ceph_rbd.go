@@ -167,6 +167,12 @@ type rbdUsage struct {
 	Used *uint64 `json:"used_size"`
 }
 
+func (r *rbdCollector) allows(image string) bool {
+	pool, name, ok := strings.Cut(image, "/")
+	return ok && rbdPart.MatchString(pool) && rbdPart.MatchString(name) &&
+		(len(r.pools) == 0 || r.pools[pool])
+}
+
 func (r *rbdCollector) usage(image string) (*rbdUsage, uint64, error) {
 	var info struct {
 		ID              string
@@ -225,11 +231,11 @@ func (r *rbdCollector) scan(host string, domains []domainMeta) []prometheus.Metr
 			}
 			disks++
 			image := disk.Source.Name
-			parts := strings.Split(image, "/")
-			if len(parts) != 2 || !rbdPart.MatchString(parts[0]) || !rbdPart.MatchString(parts[1]) || (len(r.pools) > 0 && !r.pools[parts[0]]) {
+			if !r.allows(image) {
 				skipped++
 				continue
 			}
+			parts := strings.Split(image, "/")
 			v, snapshots, err := r.usage(image)
 			if err != nil {
 				failures++

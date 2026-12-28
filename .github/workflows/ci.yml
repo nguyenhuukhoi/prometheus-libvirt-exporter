@@ -13,6 +13,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: ${{ matrix.go }}
+      - run: bash tests/install.sh
       - run: go mod verify
       - run: go vet -mod=vendor ./...
       - run: go test -mod=vendor -race -cover ./...

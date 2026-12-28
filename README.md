@@ -67,6 +67,58 @@ numeric UID is safe to use on both sides. A socket with mode 0777 can
 still require authentication. Use a systemd drop-in with `DynamicUser=no`
 for a static account. Do not grant manage privileges or Docker access.
 
+### Check access and install on a Linux compute
+
+After building, test with the actual service account. Run from the
+checkout, even if it lives under /root. The script stages the binary
+temporarily under /opt and removes the copy on exit.
+
+```sh
+sudo bash install.sh --check-only
+sudo bash install.sh --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
+```
+
+Use the second command for Ceph. Add `--web-config /etc/libvirt-exporter/web.yml`
+when using authentication or TLS. The script looks for a running
+`nova_libvirt` via Docker and Podman, then assumes native libvirt.
+Set `--runtime docker --container NAME`, `--runtime podman` or
+`--runtime host` explicitly if discovery is ambiguous. Use `--socket PATH`
+for a custom read-only socket ending in `-sock-ro`. Container UID lookup
+is advisory, especially with user namespace remapping. The connection
+test runs as `libvirt-exporter` or the account specified by `--user`.
+See [Kolla UID checks](docs/ceph-rbd.md#on-the-compute-host) for missing accounts.
+
+For a **new** host installation only, restrict port 9000 to trusted
+scrapers first. Omit `--check-only` to install with the same options.
+
+```sh
+sudo bash install.sh
+```
+
+This installs a systemd service on the compute, even when libvirt runs
+in a container. Native installs can create a system account. Kolla
+requires an existing account or an explicitly verified `--uid` for a
+new one. The script never changes existing UIDs or authorization rules.
+New accounts remain if a check fails. Existing installations require
+manual upgrades. The installer checks the listener and plain HTTP
+scrape before enabling the service. With a web config, verify authenticated
+metrics separately. See [web configuration](docs/web-config.md).
+
+To check an installed binary directly, use the same flags as the service.
+
+```sh
+sudo -u libvirt-exporter /opt/prometheus-libvirt-exporter/prometheus-libvirt-exporter \
+  --check-config --libvirt.uri=/run/libvirt/libvirt-sock-ro
+```
+
+`--check-config` exits without binding a port. It validates web settings,
+connects to libvirt and lists domains. With Ceph enabled it also checks
+configuration files, explicit keyrings, monitor routing and runs
+`rbd info` on at most one eligible active disk per cluster. A warning
+about an unverified image means access still needs testing. Exit status
+is nonzero for failures. Always verify a full scrape and Ceph collection
+after starting the service. The check does not run `rbd du`.
+
 ## Authentication and TLS
 
 Use [`--web.config.file`](docs/web-config.md) for the same exporter-toolkit

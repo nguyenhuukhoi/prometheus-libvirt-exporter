@@ -22,6 +22,9 @@ func lookupMonHost(c rbdConfig) (string, error) {
 		return "", ctx.Err()
 	}
 	if err != nil {
+		if fileErr := readableFile(c.conf); fileErr != nil {
+			return "", fmt.Errorf("read Ceph config %s: %w", c.conf, fileErr)
+		}
 		return "", fmt.Errorf("ceph-conf for %s: %w (check ceph-common and mon_host or set monitors explicitly)", c.conf, err)
 	}
 	return strings.TrimSpace(string(out)), nil

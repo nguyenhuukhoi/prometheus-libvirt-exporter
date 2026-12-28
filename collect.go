@@ -58,20 +58,33 @@ func (e *LibvirtExporter) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(durationDesc, prometheus.GaugeValue, time.Since(start).Seconds())
 }
 
-func (e *LibvirtExporter) scrape(ch chan<- prometheus.Metric) (int, error) {
+// Use the same transport, deadlines and authentication for checks and scrapes.
+func (e *LibvirtExporter) openLibvirt() (*libvirt.Libvirt, func(), error) {
 	conn, err := net.DialTimeout("unix", e.uri, 5*time.Second)
 	if err != nil {
-		return 0, err
+		return nil, nil, err
 	}
-	defer conn.Close()
 	if err = conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
-		return 0, err
+		conn.Close()
+		return nil, nil, err
 	}
 	l := libvirt.New(conn)
 	if err = l.ConnectToURI(e.driver); err != nil {
+		conn.Close()
+		return nil, nil, err
+	}
+	return l, func() {
+		l.Disconnect()
+		conn.Close()
+	}, nil
+}
+
+func (e *LibvirtExporter) scrape(ch chan<- prometheus.Metric) (int, error) {
+	l, closeConn, err := e.openLibvirt()
+	if err != nil {
 		return 0, err
 	}
-	defer l.Disconnect()
+	defer closeConn()
 	host, err := l.ConnectGetHostname()
 	if err != nil {
 		return 0, err

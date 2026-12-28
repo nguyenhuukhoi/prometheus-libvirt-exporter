@@ -5,6 +5,11 @@ and authenticated scraping. It also batches libvirt queries and reports
 partial collection failures. Existing installations can continue to use
 plain HTTP and collect libvirt metrics without Ceph.
 
+Use `--check-config` to test libvirt and optional Ceph and web settings
+as the service account before starting the exporter. The repository
+includes a [Linux installer](README.md#check-access-and-install-on-a-linux-compute)
+with a check-only mode and Kolla UID diagnostics.
+
 ## Before upgrading
 
 | Check | Action |
