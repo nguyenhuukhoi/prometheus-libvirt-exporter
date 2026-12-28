@@ -116,18 +116,57 @@ sudo -u libvirt-exporter test -r /etc/libvirt-exporter/ceph/primary.client.libvi
 
 ### Multiple Ceph clusters
 
-For a second backend, append another entry **under the same** `clusters`
-list. Install the matching configuration and dedicated keyring with the
-same permissions. Keep cluster names consistent across computes.
+For two backends, use this complete `clusters.yml` in place of the
+single-cluster example above. Both clusters use the default 10-minute
+refresh interval and maintain independent caches.
+Install the configuration and dedicated keyring for each cluster with
+the same permissions. Keep cluster names consistent across computes.
 
 ```yaml
+clusters:
+  - name: primary
+    conf: /etc/libvirt-exporter/ceph/primary.conf
+    user: libvirt-exporter
+    keyring: /etc/libvirt-exporter/ceph/primary.client.libvirt-exporter.keyring
+    pools: [volumes, vms]
+    refresh_interval: 10m
+    timeout: 20s
+
   - name: secondary
     conf: /etc/libvirt-exporter/ceph/secondary.conf
     user: libvirt-exporter
     keyring: /etc/libvirt-exporter/ceph/secondary.client.libvirt-exporter.keyring
     pools: [volumes, vms]
-    refresh_interval: 15m
+    refresh_interval: 10m
+    timeout: 20s
 ```
+
+#### How refresh intervals work
+
+With Prometheus scraping every 30 seconds, each scrape collects fresh
+libvirt statistics and returns the last completed RBD scan for each
+cluster. The first scrape starts both scans with empty caches. The table
+assumes every scan finishes within 30 seconds and scrapes arrive on time.
+
+| Scrape time | RBD data returned for each cluster | Background work |
+| --- | --- | --- |
+| 10:00:00 | No usage samples yet | Start the first scan |
+| 10:00:30 | Results from the 10:00 scan | None |
+| 10:01:00 through 10:09:30 | Same cached results every 30 seconds | None |
+| 10:10:00 | Results from the 10:00 scan | Start the next scan |
+| 10:10:30 | Results from the 10:10 scan | None |
+
+`refresh_interval` sets the minimum time between scan starts (default
+`10m`). The next eligible scrape starts a scan only if the previous one
+has finished. Without scrapes, no new scans start. The `timeout` setting
+limits each individual `rbd` command (default `20s`). To see the age of
+each cluster's last completed scan in seconds, use
+
+```promql
+time() - libvirt_domain_rbd_last_update_timestamp_seconds{job="libvirt"}
+```
+
+#### How disks are matched to clusters
 
 - At startup the exporter reads `mon_host` with `ceph-conf` for each client.
   It handles v1/v2 vectors and bare hosts on the standard ports 6789 and
