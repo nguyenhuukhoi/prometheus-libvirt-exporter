@@ -1,15 +1,17 @@
 # Monitor Ceph RBD with the libvirt exporter
 
+## Overview
+
 Choose **one row** and follow that section from top to bottom on the
 compute. Each path ends with its own metrics check. Run one exporter
 per compute for both libvirt and Ceph.
 
 | What is installed now? | Which steps should I follow? |
 | --- | --- |
-| An existing systemd service already configured for Ceph | [Upgrade only the binary](#upgrade-an-existing-systemd-service) |
 | You want systemd and have no unit yet, even if a binary exists under /opt | [A. Install on the host](#option-a-systemd) |
 | A systemd service that needs Ceph enabled for the first time | [A. Configure the host](#option-a-systemd) and choose **Existing unit** in step 4 |
 | A new or existing Docker exporter | [B. Install or replace the container](#option-b-docker) |
+| An existing systemd service already configured for Ceph | [Upgrade only the binary](#upgrade-an-existing-systemd-service) |
 
 **Kolla users** can choose either A or B. Decide where to run the
 **exporter**. Libvirt can stay in `nova_libvirt` in both cases.
@@ -28,92 +30,6 @@ fi
 deployments exist, identify which serves Prometheus before changing either.
 
 </details>
-
-## Upgrade an existing systemd service
-
-Keep the account, keyrings, YAML, unit and drop-ins in place.
-
-### 1. Inspect the current unit
-
-
-```bash
-sudo systemctl cat prometheus-libvirt-exporter
-id libvirt-exporter
-```
-
-If the unit already enables `--collector.ceph-rbd`, continue.
-If you need to add Ceph for the first time, use Option A instead.
-Check that `ExecStart` runs
-`/opt/prometheus-libvirt-exporter/prometheus-libvirt-exporter` directly.
-Note the user, port and web settings. Use the existing deployment
-procedure for wrappers, environment-expanded arguments or other paths.
-
-### 2. Prepare the new binary
-
-Use a checkout of the desired revision. Replace `BRANCH_OR_TAG` and
-skip cloning if you already have that checkout.
-
-```bash
-git clone -b BRANCH_OR_TAG https://github.com/nguyenhuukhoi/prometheus-libvirt-exporter.git
-cd prometheus-libvirt-exporter
-```
-
-Build on Linux with Go 1.26 or 1.27 for the compute architecture.
-If building elsewhere, copy both the binary and matching `install.sh`
-to the compute and run the remaining commands in their directory.
-
-```bash
-CGO_ENABLED=0 go build -trimpath -mod=vendor \
-  -ldflags="-s -w -X main.revision=$(git rev-parse --short HEAD)" \
-  -o prometheus-libvirt-exporter .
-./prometheus-libvirt-exporter --version
-```
-
-### 3. Check and upgrade
-
-
-```bash
-# Check the candidate as the service user without restarting.
-sudo ./install.sh --systemd --check-only
-```
-
-If it passes, run the next command during a restart window. Omitting
-the config flags inherits existing Ceph and web settings. If the
-service user differs, pass `--user NAME` to both commands.
-
-```bash
-sudo ./install.sh --systemd
-```
-
-No `--upgrade` flag is required. The installer prints a backup path,
-replaces the binary atomically and restarts the service. It preserves
-boot enablement. A stopped unit starts on success. If startup or
-verification fails, it restores the previous binary and restarts it
-if previously active. Inspect failures with
-`sudo journalctl -u prometheus-libvirt-exporter -n 30`.
-
-If Kolla reports different IDs, stop. An existing host account with
-`996:986` cannot be silently changed to `42472:42472`. Review ownership
-and libvirt permissions first. If a supplied config path conflicts with
-the unit, the installer stops before replacing the binary.
-
-### 4. Verify the upgrade
-
-Use the address, port and metrics path from step 1 if they differ.
-Run on the compute. For authenticated HTTPS use the configured URL, CA
-and credentials. The first scrape starts an asynchronous RBD scan.
-
-```bash
-sudo systemctl is-active prometheus-libvirt-exporter
-curl -fsS http://127.0.0.1:9000/metrics | grep -E '^libvirt_exporter_scrape_success |^libvirt_domain_rbd_(collector_errors|routing_errors|used_bytes)'
-```
-
-Expect `libvirt_exporter_scrape_success 1`. Repeat the curl command after
-the scan completes. Check for zero routing and collector errors and
-a `libvirt_domain_rbd_used_bytes` sample for an eligible running VM.
-Zero errors alone do not confirm disk usage was collected.
-
-**Done.** Skip both installation sections.
 
 ## Option A (systemd)
 
@@ -514,7 +430,8 @@ a `libvirt_domain_rbd_used_bytes` sample for an eligible running VM.
 Zero errors alone do not confirm disk usage was collected.
 
 For errors run `sudo journalctl -u prometheus-libvirt-exporter -n 30`.
-**Done.** Skip Docker.
+
+Once the checks pass, installation is complete. For a new scrape job, continue to [Prometheus and dashboards](#prometheus-and-dashboards).
 
 ## Option B (Docker)
 
@@ -874,100 +791,93 @@ the scan completes. Check for zero routing and collector errors and
 a `libvirt_domain_rbd_used_bytes` sample for an eligible running VM.
 Zero errors alone do not confirm disk usage was collected.
 
-**Done.** The following sections are reference material.
+Once the checks pass, installation is complete. For a new scrape job, continue to [Prometheus and dashboards](#prometheus-and-dashboards).
 
----
+## Upgrade an existing systemd service
 
-## Installer options
+Keep the account, keyrings, YAML, unit and drop-ins in place.
 
-For both modes use the same flags when checking and installing.
-Run `bash ./install.sh --help` to see all flags. If the executable bit
-was lost during file transfer, use `chmod +x ./install.sh`. The script
-looks for a running `nova_libvirt` in Docker, then Podman, and assumes
-native libvirt if neither lookup succeeds.
+### 1. Inspect the current unit
 
-| Option | When to use it |
-| --- | --- |
-| `--runtime host`, `--runtime docker`, `--runtime podman` | Specify where libvirt runs. For example, `--docker --runtime podman` starts the exporter with Docker and looks for libvirt in Podman. |
-| `--container NAME` | Select a Kolla daemon other than `nova_libvirt`. |
-| `--socket PATH` | Use a different read-only socket ending in `-sock-ro`. |
-| `--user NAME` | Select a different local service account. Adjust file permissions accordingly. |
-| `--uid N --gid N` | Override both IDs together. Existing service accounts must match. Docker uses the pair directly. |
-| `--binary PATH` | Specify a different candidate binary for systemd. |
-| `--web-config PATH` | Enable [web authentication or TLS](web-config.md) on a new installation. Keep Docker configs and certificates under /etc/libvirt-exporter. |
 
-## Ceph image versions
-
-To pin a specific client, pass the upstream version or the full package
-version. For example, `19.2.3` allows distribution updates to that patch
-release, while `19.2.3-0ubuntu0.24.04.3` selects one Ubuntu package build.
-The requested version must exist for the selected release and architecture.
-An unavailable version fails the build and lists the available packages.
-
-```sh
-image="libvirt-exporter:$(git rev-parse --short HEAD)-squid-19.2.3"
-sudo docker build --network=host -f docker/Dockerfile --target ceph \
-  --build-arg CEPH_RELEASE=squid --build-arg CEPH_VERSION=19.2.3 \
-  --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
+```bash
+sudo systemctl cat prometheus-libvirt-exporter
+id libvirt-exporter
 ```
 
-With Task, use `CEPH_RELEASE=squid CEPH_VERSION=19.2.3 task docker`.
-The Ceph image tag for this command is `prometheus-libvirt-exporter:local-ceph`.
-Build arguments apply during the build only. For a registry deployment,
-pull a tag or digest containing the desired client. To check the exact
-installed package revision, run
-`sudo docker run --rm --network none --entrypoint dpkg-query "$image" -W ceph-common`.
+If the unit already enables `--collector.ceph-rbd`, continue.
+If you need to add Ceph for the first time, use Option A instead.
+Check that `ExecStart` runs
+`/opt/prometheus-libvirt-exporter/prometheus-libvirt-exporter` directly.
+Note the user, port and web settings. Use the existing deployment
+procedure for wrappers, environment-expanded arguments or other paths.
 
-## Multiple Ceph clusters
+### 2. Prepare the new binary
 
-The one-cluster and two-cluster examples are included in step 3 of
-each installation. Keep cluster names consistent across computes.
-### How refresh intervals work
+Use a checkout of the desired revision. Replace `BRANCH_OR_TAG` and
+skip cloning if you already have that checkout.
 
-With Prometheus scraping every 30 seconds, each scrape collects fresh
-libvirt statistics and returns the last completed RBD scan for each
-cluster. The first scrape starts both scans with empty caches. The table
-assumes every scan finishes within 30 seconds and scrapes arrive on time.
-
-| Scrape time | RBD data returned for each cluster | Background work |
-| --- | --- | --- |
-| 10:00:00 | No usage samples yet | Start the first scan |
-| 10:00:30 | Results from the 10:00 scan | None |
-| 10:01:00 through 10:09:30 | Same cached results every 30 seconds | None |
-| 10:10:00 | Results from the 10:00 scan | Start the next scan |
-| 10:10:30 | Results from the 10:10 scan | None |
-
-`refresh_interval` sets the minimum time between scan starts (default
-`10m`). The next eligible scrape starts a scan only if the previous one
-has finished. Without scrapes, no new scans start. The `timeout` setting
-limits each individual `rbd` command (default `20s`). To see the age of
-each cluster's last completed scan in seconds, use
-
-```promql
-time() - libvirt_domain_rbd_last_update_timestamp_seconds{job="libvirt"}
+```bash
+git clone -b BRANCH_OR_TAG https://github.com/nguyenhuukhoi/prometheus-libvirt-exporter.git
+cd prometheus-libvirt-exporter
 ```
 
-### How disks are matched to clusters
+Build on Linux with Go 1.26 or 1.27 for the compute architecture.
+If building elsewhere, copy both the binary and matching `install.sh`
+to the compute and run the remaining commands in their directory.
 
-- At startup the exporter reads `mon_host` with `ceph-conf` for each client.
-  It handles v1/v2 vectors and bare hosts on the standard ports 6789 and
-  3300. Restart the exporter after changing the YAML or monitor list.
-- To override discovery for one entry, add
-  `monitors: ["192.0.2.11:6789", "192.0.2.12:6789"]` under its name.
-  Use brackets around IPv6 addresses. DNS aliases and IPs are distinct.
-  Empty lists, duplicate cluster names and conflicting endpoints fail startup.
-- All XML monitors for one disk must match a single configured cluster.
-  Missing, unknown or mixed monitors cause a routing error and no query.
-  If independent networks reuse monitor addresses, configure only the
-  locally accessible backends on each compute.
-- Each cluster has independent credentials, a cache and a refresh interval.
-  A disk that moves to another cluster stops contributing samples from
-  its previous cluster on the next scrape. Include `ceph_cluster` in
-  aggregations to distinguish identical pool and image names.
+```bash
+CGO_ENABLED=0 go build -trimpath -mod=vendor \
+  -ldflags="-s -w -X main.revision=$(git rev-parse --short HEAD)" \
+  -o prometheus-libvirt-exporter .
+./prometheus-libvirt-exporter --version
+```
 
-The [single-cluster CLI flags](../README.md#optional-ceph-rbd-collector)
-remain available for existing deployments. Choose either those flags
-or `--ceph.config.file`. The installation examples use YAML throughout.
+### 3. Check and upgrade
+
+
+```bash
+# Check the candidate as the service user without restarting.
+sudo ./install.sh --systemd --check-only
+```
+
+If it passes, run the next command during a restart window. Omitting
+the config flags inherits existing Ceph and web settings. If the
+service user differs, pass `--user NAME` to both commands.
+
+```bash
+sudo ./install.sh --systemd
+```
+
+No `--upgrade` flag is required. The installer prints a backup path,
+replaces the binary atomically and restarts the service. It preserves
+boot enablement. A stopped unit starts on success. If startup or
+verification fails, it restores the previous binary and restarts it
+if previously active. Inspect failures with
+`sudo journalctl -u prometheus-libvirt-exporter -n 30`.
+
+If Kolla reports different IDs, stop. An existing host account with
+`996:986` cannot be silently changed to `42472:42472`. Review ownership
+and libvirt permissions first. If a supplied config path conflicts with
+the unit, the installer stops before replacing the binary.
+
+### 4. Verify the upgrade
+
+Use the address, port and metrics path from step 1 if they differ.
+Run on the compute. For authenticated HTTPS use the configured URL, CA
+and credentials. The first scrape starts an asynchronous RBD scan.
+
+```bash
+sudo systemctl is-active prometheus-libvirt-exporter
+curl -fsS http://127.0.0.1:9000/metrics | grep -E '^libvirt_exporter_scrape_success |^libvirt_domain_rbd_(collector_errors|routing_errors|used_bytes)'
+```
+
+Expect `libvirt_exporter_scrape_success 1`. Repeat the curl command after
+the scan completes. Check for zero routing and collector errors and
+a `libvirt_domain_rbd_used_bytes` sample for an eligible running VM.
+Zero errors alone do not confirm disk usage was collected.
+
+If the checks pass and the scrape target is unchanged, the upgrade is complete.
 
 ## Verify collection
 
@@ -1078,14 +988,19 @@ the same pool, image and host against the CLI output within a refresh
 interval. The [metric reference](../README.md#optional-ceph-rbd-collector)
 lists the gauges and their labels.
 
-### Usage per attached disk in percent
+### Grafana panels
+
+Select the Prometheus data source in Grafana. Use the queries below for
+the disk usage and collection health panels.
+
+#### Usage per attached disk in percent
 
 ```promql
 100 * libvirt_domain_rbd_used_bytes{job="libvirt"}
   / (libvirt_domain_rbd_provisioned_bytes{job="libvirt"} > 0)
 ```
 
-### Used GiB per pool, counting shared images once
+#### Used GiB per pool, counting shared images once
 
 The query keeps clusters separate and also works with the original
 single-cluster labels. Adjust the 25-minute freshness limit for your
@@ -1101,7 +1016,7 @@ sum by (ceph_cluster, pool) (
 ) / 1024^3
 ```
 
-### Check collection health
+#### Check collection health
 
 ```promql
 libvirt_domain_rbd_collector_errors{job="libvirt"}
@@ -1142,3 +1057,96 @@ restore the saved container or launch the previous image with the original
 settings. To keep libvirt monitoring while disabling Ceph, remove both
 `--collector.ceph-rbd` and `--ceph.config.file`, then restart the chosen
 installation. Verify the same Prometheus target after rollback.
+
+## Reference
+
+### Installer options
+
+For both modes use the same flags when checking and installing.
+Run `bash ./install.sh --help` to see all flags. If the executable bit
+was lost during file transfer, use `chmod +x ./install.sh`. The script
+looks for a running `nova_libvirt` in Docker, then Podman, and assumes
+native libvirt if neither lookup succeeds.
+
+| Option | When to use it |
+| --- | --- |
+| `--runtime host`, `--runtime docker`, `--runtime podman` | Specify where libvirt runs. For example, `--docker --runtime podman` starts the exporter with Docker and looks for libvirt in Podman. |
+| `--container NAME` | Select a Kolla daemon other than `nova_libvirt`. |
+| `--socket PATH` | Use a different read-only socket ending in `-sock-ro`. |
+| `--user NAME` | Select a different local service account. Adjust file permissions accordingly. |
+| `--uid N --gid N` | Override both IDs together. Existing service accounts must match. Docker uses the pair directly. |
+| `--binary PATH` | Specify a different candidate binary for systemd. |
+| `--web-config PATH` | Enable [web authentication or TLS](web-config.md) on a new installation. Keep Docker configs and certificates under /etc/libvirt-exporter. |
+
+### Ceph image versions
+
+To pin a specific client, pass the upstream version or the full package
+version. For example, `19.2.3` allows distribution updates to that patch
+release, while `19.2.3-0ubuntu0.24.04.3` selects one Ubuntu package build.
+The requested version must exist for the selected release and architecture.
+An unavailable version fails the build and lists the available packages.
+
+```sh
+image="libvirt-exporter:$(git rev-parse --short HEAD)-squid-19.2.3"
+sudo docker build --network=host -f docker/Dockerfile --target ceph \
+  --build-arg CEPH_RELEASE=squid --build-arg CEPH_VERSION=19.2.3 \
+  --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
+```
+
+With Task, use `CEPH_RELEASE=squid CEPH_VERSION=19.2.3 task docker`.
+The Ceph image tag for this command is `prometheus-libvirt-exporter:local-ceph`.
+Build arguments apply during the build only. For a registry deployment,
+pull a tag or digest containing the desired client. To check the exact
+installed package revision, run
+`sudo docker run --rm --network none --entrypoint dpkg-query "$image" -W ceph-common`.
+
+### Multiple Ceph clusters
+
+The one-cluster and two-cluster examples are included in step 3 of
+each installation. Keep cluster names consistent across computes.
+#### How refresh intervals work
+
+With Prometheus scraping every 30 seconds, each scrape collects fresh
+libvirt statistics and returns the last completed RBD scan for each
+cluster. The first scrape starts both scans with empty caches. The table
+assumes every scan finishes within 30 seconds and scrapes arrive on time.
+
+| Scrape time | RBD data returned for each cluster | Background work |
+| --- | --- | --- |
+| 10:00:00 | No usage samples yet | Start the first scan |
+| 10:00:30 | Results from the 10:00 scan | None |
+| 10:01:00 through 10:09:30 | Same cached results every 30 seconds | None |
+| 10:10:00 | Results from the 10:00 scan | Start the next scan |
+| 10:10:30 | Results from the 10:10 scan | None |
+
+`refresh_interval` sets the minimum time between scan starts (default
+`10m`). The next eligible scrape starts a scan only if the previous one
+has finished. Without scrapes, no new scans start. The `timeout` setting
+limits each individual `rbd` command (default `20s`). To see the age of
+each cluster's last completed scan in seconds, use
+
+```promql
+time() - libvirt_domain_rbd_last_update_timestamp_seconds{job="libvirt"}
+```
+
+#### How disks are matched to clusters
+
+- At startup the exporter reads `mon_host` with `ceph-conf` for each client.
+  It handles v1/v2 vectors and bare hosts on the standard ports 6789 and
+  3300. Restart the exporter after changing the YAML or monitor list.
+- To override discovery for one entry, add
+  `monitors: ["192.0.2.11:6789", "192.0.2.12:6789"]` under its name.
+  Use brackets around IPv6 addresses. DNS aliases and IPs are distinct.
+  Empty lists, duplicate cluster names and conflicting endpoints fail startup.
+- All XML monitors for one disk must match a single configured cluster.
+  Missing, unknown or mixed monitors cause a routing error and no query.
+  If independent networks reuse monitor addresses, configure only the
+  locally accessible backends on each compute.
+- Each cluster has independent credentials, a cache and a refresh interval.
+  A disk that moves to another cluster stops contributing samples from
+  its previous cluster on the next scrape. Include `ceph_cluster` in
+  aggregations to distinguish identical pool and image names.
+
+The [single-cluster CLI flags](../README.md#optional-ceph-rbd-collector)
+remain available for existing deployments. Choose either those flags
+or `--ceph.config.file`. The installation examples use YAML throughout.

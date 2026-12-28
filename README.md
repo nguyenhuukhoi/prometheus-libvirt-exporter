@@ -196,9 +196,10 @@ Allow at least two scrapes after upgrading before switching rate queries.
 
 ## Optional Ceph RBD collector
 
-Run one exporter per compute. Choose [upgrade an existing service](docs/ceph-rbd.md#upgrade-an-existing-systemd-service),
-[install on the host](docs/ceph-rbd.md#option-a-systemd) or
-[deploy with Docker](docs/ceph-rbd.md#option-b-docker). Each path includes its own checks.
+Run one exporter per compute. Choose [install on the host](docs/ceph-rbd.md#option-a-systemd),
+[deploy with Docker](docs/ceph-rbd.md#option-b-docker) or
+[upgrade an existing service](docs/ceph-rbd.md#upgrade-an-existing-systemd-service).
+Each path includes its own checks.
 
 The Docker `ceph` target defaults to Squid (19.x). Choose `reef`,
 `squid` or `tentacle` with `--build-arg CEPH_RELEASE=...`. Optionally
