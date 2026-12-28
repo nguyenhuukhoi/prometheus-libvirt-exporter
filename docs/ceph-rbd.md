@@ -238,7 +238,7 @@ Optional checks on the build machine
   Git revision, then exits. Compare the revision with `git rev-parse --short HEAD`
   before installing. This check does not connect to libvirt or Ceph.
 
-### Install on the compute OS
+### Install or upgrade on the compute OS
 
 These package commands target Ubuntu. The host needs access to the
 Ceph monitors and OSDs. Tools inside `nova_compute` are unavailable
@@ -251,10 +251,13 @@ sudo -u libvirt-exporter rbd --version
 sudo -u libvirt-exporter ceph-conf -c /etc/libvirt-exporter/ceph/primary.conf \
   -n client.libvirt-exporter --lookup mon_host
 sudo install -d -m 0755 /opt/prometheus-libvirt-exporter
-sudo install -m 0755 prometheus-libvirt-exporter /opt/prometheus-libvirt-exporter/exporter.new
-sudo mv /opt/prometheus-libvirt-exporter/exporter.new \
+sudo install -m 0755 prometheus-libvirt-exporter \
   /opt/prometheus-libvirt-exporter/prometheus-libvirt-exporter
 ```
+
+For a binary-only upgrade, keep the existing unit and configuration.
+After `install` succeeds, run `sudo systemctl restart prometheus-libvirt-exporter`
+to load the new binary, then [verify collection](#verify-collection).
 
 Use **one** unit at `/etc/systemd/system/prometheus-libvirt-exporter.service`.
 If it exists, update it in place. Check `systemctl cat prometheus-libvirt-exporter`
