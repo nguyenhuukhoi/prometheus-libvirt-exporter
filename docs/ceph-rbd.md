@@ -177,19 +177,66 @@ monitor_uid=$(sudo docker exec nova_libvirt id -u prometheus) || exit 1
 monitor_gid=$(sudo docker exec nova_libvirt id -g prometheus) || exit 1
 test "$monitor_uid" -gt 0 && test "$monitor_gid" -gt 0 || exit 1
 exporter_user="$monitor_uid:$monitor_gid"
-getent passwd "$monitor_uid" || echo "No host user found"
-getent group "$monitor_gid" || echo "No host group found"
+echo "Kolla prometheus UID:GID = $exporter_user"
+
+# Look up the numeric IDs on the compute host, outside nova_libvirt.
+getent passwd "$monitor_uid" || {
+  [ "$?" -eq 2 ] || exit 1
+  echo "No host user found for UID $monitor_uid"
+}
+getent group "$monitor_gid" || {
+  [ "$?" -eq 2 ] || exit 1
+  echo "No host group found for GID $monitor_gid"
+}
 ```
 
-Confirm the IDs are appropriate for monitoring and that group access
-will not expose keyrings to unrelated users. Stop if either ID conflicts.
-Do not modify a running Kolla container or change existing host IDs.
+Example output on a compute where neither numeric ID resolves locally
 
-- **Kolla + Docker exporter**. Use `$exporter_user` directly. Skip host
-  account creation. The image default and arbitrary host IDs may be denied.
-- **Kolla + systemd exporter**. For a new account with **both IDs free**
-  and approved, run the following commands. Skip creation for an existing
-  account and check its IDs with `id libvirt-exporter`.
+```text
+Kolla prometheus UID:GID = 42472:42472
+No host user found for UID 42472
+No host group found for GID 42472
+```
+
+**Both “No host” messages are expected on a fresh compute.** The first
+line confirms that Kolla resolved `prometheus`. The next two lines mean
+the host found no account with that UID and no group with that GID.
+The numbers are examples. Use the values returned on your compute.
+If either lookup prints an existing record, verify its owner and group
+members before granting access to Ceph keyrings. Stop if an unrelated
+account or group would gain access.
+
+**Kolla + Docker exporter**. Skip host account creation. The installer
+passes the detected pair directly to Docker. For manual deployment use
+`--user "$exporter_user"`. Continue to the configuration directories below
+and use `$monitor_gid` for file access.
+
+**Kolla + systemd exporter**. Also check the account and group **by name**.
+The numeric lookups above cannot tell whether the name `libvirt-exporter`
+is already in use with different IDs.
+
+```sh
+# Compare the host UID and primary GID with the Kolla pair printed above.
+if getent passwd libvirt-exporter >/dev/null; then
+  id libvirt-exporter
+else
+  [ "$?" -eq 2 ] || exit 1
+  echo "Host user name libvirt-exporter is available"
+fi
+getent group libvirt-exporter || {
+  [ "$?" -eq 2 ] || exit 1
+  echo "Host group name libvirt-exporter is available"
+}
+```
+
+| Host result | Next step for systemd |
+| --- | --- |
+| Both names and both numeric IDs are available | Create the account and group below before the standalone check. |
+| The existing account has the same UID and primary GID as Kolla | Reuse it and skip creation. |
+| The account has different IDs, for example `996:986` while Kolla reports `42472:42472` | Stop. The installer preserves the existing account and rejects the mismatch even if both numeric lookups printed “No host”. |
+| Only the group name exists, or another identity owns either ID | Resolve the conflict before creating the account. Do not reassign IDs or change an unrelated group. |
+
+Run these commands **only for the first row**.
 
 ```sh
 sudo groupadd --system --gid "$monitor_gid" libvirt-exporter &&
