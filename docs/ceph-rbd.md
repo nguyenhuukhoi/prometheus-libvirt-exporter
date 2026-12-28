@@ -9,15 +9,14 @@ per compute for both libvirt and Ceph.
 | What is installed now? | Which steps should I follow? |
 | --- | --- |
 | You want systemd and have no unit yet, even if a binary exists under /opt | [A. Install on the host](#option-a-systemd) |
-| A systemd service that needs Ceph enabled for the first time | [A. Configure the host](#option-a-systemd) and choose **Existing unit** in step 4 |
+| A systemd service that needs Ceph enabled for the first time | [A. Configure the host](#option-a-systemd) and choose **A4b** |
 | A new or existing Docker exporter | [B. Install or replace the container](#option-b-docker) |
 | An existing systemd service already configured for Ceph | [Upgrade only the binary](#upgrade-an-existing-systemd-service) |
 
 **Kolla users** can choose either A or B. Decide where to run the
 **exporter**. Libvirt can stay in `nova_libvirt` in both cases.
 
-<details>
-<summary>Unsure which exporter is installed? Check on the compute</summary>
+### Check which exporter is installed
 
 ```bash
 systemctl show prometheus-libvirt-exporter.service -p LoadState -p ActiveState
@@ -28,8 +27,6 @@ fi
 
 `LoadState=loaded` means a unit exists, even when stopped. If both
 deployments exist, identify which serves Prometheus before changing either.
-
-</details>
 
 ## Option A (systemd)
 
@@ -57,8 +54,7 @@ sudo apt-get install --no-install-recommends ceph-common curl iproute2 util-linu
 Use a binary supporting `--check-config` and its matching `install.sh`
 from the same directory. If you have both, continue to step 2.
 
-<details>
-<summary>Build from source if you need a binary</summary>
+#### A1. Build from source if you need a binary
 
 Replace `BRANCH_OR_TAG` with your release or branch. Use Linux and Go
 1.26 or 1.27 for the compute architecture. Skip cloning if already checked out.
@@ -67,7 +63,6 @@ Replace `BRANCH_OR_TAG` with your release or branch. Use Linux and Go
 git clone -b BRANCH_OR_TAG https://github.com/nguyenhuukhoi/prometheus-libvirt-exporter.git
 cd prometheus-libvirt-exporter
 ```
-
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -mod=vendor \
@@ -85,15 +80,12 @@ go test -mod=vendor -race ./...
 If building elsewhere, copy the binary and matching `install.sh` to
 the compute and change into that directory.
 
-</details>
-
 ### 2. Select the service account
 
-Open **one** of the two blocks. Keep this Bash session open for the
+Choose **A2a** for Kolla or **A2b** for native libvirt. Keep this Bash session open for the
 following steps. The shell variables hold numeric IDs, never Ceph secrets.
 
-<details>
-<summary>Kolla · libvirt runs inside nova_libvirt</summary>
+#### A2a. Kolla with nova_libvirt
 
 Use Docker below, or substitute Podman if it runs Nova. These examples
 assume shared user namespaces. Check translated IDs separately if remapped.
@@ -155,7 +147,7 @@ getent group libvirt-exporter || {
 | --- | --- |
 | Both names and both numeric IDs are available | Create the account and group below before the standalone check. |
 | The existing account has the same UID and primary GID as Kolla | Reuse it and skip creation. |
-| The account has different IDs, for example `996:986` while Kolla reports `42472:42472` | Skip account creation. Open [Fix an existing Kolla account](#fix-an-existing-kolla-account) below. |
+| The account has different IDs, for example `996:986` while Kolla reports `42472:42472` | Skip account creation. Follow [Fix an existing Kolla account](#fix-an-existing-kolla-account) below. |
 | Only the group name exists, or another identity owns either ID | Resolve the conflict before creating the account. Do not reassign IDs or change an unrelated group. |
 
 Run these commands **only for the first row**.
@@ -166,12 +158,9 @@ sudo groupadd --system --gid "$monitor_gid" libvirt-exporter &&
     --no-create-home --shell /usr/sbin/nologin libvirt-exporter
 ```
 
-</details>
+#### A2b. Native libvirt
 
-<details>
-<summary>Native · libvirt runs directly on the host</summary>
-
-**Native libvirt only**. Use a local account authorized for read-only access.
+Skip this section for Kolla. Use a local account authorized for read-only access.
 
 ```sh
 id libvirt-exporter >/dev/null 2>&1 || sudo useradd --system --user-group --no-create-home \
@@ -180,150 +169,6 @@ monitor_uid=$(id -u libvirt-exporter) || exit 1
 monitor_gid=$(id -g libvirt-exporter) || exit 1
 exporter_user="$monitor_uid:$monitor_gid"
 ```
-
-</details>
-
-#### Fix an existing Kolla account
-
-<details>
-<summary>Only for systemd on Kolla · Existing libvirt-exporter UID 996 will not be changed</summary>
-
-Both `--check-only` and installation stop at the same identity check.
-The installer found the service account by **name**. A previous “No host
-user found” only means the **target number** was free. Reinstalling the
-binary cannot fix this mismatch.
-
-Use this procedure only for a dedicated local `libvirt-exporter` user
-and private group on a compute sharing the container's user namespace.
-It changes the host account. Leave `nova_libvirt`, the VMs and the Ceph
-client unchanged. For a Docker exporter, skip this procedure entirely.
-
-**1. Inspect the current state before stopping anything.** Run from the
-checkout in one Bash session. Substitute Podman if it runs libvirt.
-
-```bash
-account=libvirt-exporter
-service=prometheus-libvirt-exporter
-cfg=/etc/libvirt-exporter
-old_uid=$(id -u "$account")
-old_gid=$(id -g "$account")
-monitor_uid=$(sudo docker exec nova_libvirt id -u prometheus)
-monitor_gid=$(sudo docker exec nova_libvirt id -g prometheus)
-printf 'Host %s:%s -> Kolla %s:%s\n' "$old_uid" "$old_gid" "$monitor_uid" "$monitor_gid"
-getent group "$account"
-getent passwd | awk -F: -v g="$old_gid" '$4 == g {print $1}'
-systemctl show "$service" -p LoadState -p ActiveState -p User -p Group
-if sudo test -d "$cfg"; then sudo find "$cfg" -xdev -printf '%U:%G %m %p\n'; fi
-```
-
-Example output starts with `Host 996:986 -> Kolla 42472:42472`. Use
-the detected numbers. Stop if the group is shared, another service uses
-the account, or the unit uses numeric IDs. Check for files outside
-`/etc/libvirt-exporter`, including TLS files, and named ACLs or policies
-that reference the old IDs. Handle those separately before proceeding.
-If the directory does not exist yet, the migration skips file changes.
-
-**2. Back up permissions and migrate the IDs.** The block below requires
-`getfacl` and `setfacl` (Ubuntu package `acl`). It checks both target IDs
-before stopping the exporter. Keep the printed backup path. Only files
-and directories matching the previous owner or group are updated.
-
-```bash
-backup=$(sudo mktemp -d /root/libvirt-exporter-ids.XXXXXXXX)
-echo "Recovery directory: $backup"
-(
-  set -eu
-  [[ $backup == /root/libvirt-exporter-ids.???????? ]]
-  for number in "$old_uid" "$old_gid" "$monitor_uid" "$monitor_gid"; do
-    [[ $number =~ ^[1-9][0-9]*$ ]]
-  done
-  grep -q "^$account:" /etc/passwd
-  grep -q "^$account:[^:]*:$old_gid:$" /etc/group
-  test "$(id -gn "$account")" = "$account"
-  test "$(getent passwd | awk -F: -v g="$old_gid" '$4 == g {print $1}')" = "$account"
-  check_free() {
-    if getent "$1" "$2" >/dev/null; then
-      echo "STOP: $1 ID $2 already belongs to another identity" >&2
-      return 1
-    else
-      test "$?" -eq 2
-    fi
-  }
-  if [[ $old_uid != "$monitor_uid" ]]; then check_free passwd "$monitor_uid"; fi
-  if [[ $old_gid != "$monitor_gid" ]]; then check_free group "$monitor_gid"; fi
-  printf '%s %s\n' "$old_uid" "$old_gid" | sudo tee "$backup/ids" >/dev/null
-  if sudo test -d "$cfg"; then
-    command -v setfacl >/dev/null
-    sudo sh -c 'getfacl -R -P -p -n "$1" > "$2/permissions"' sh "$cfg" "$backup"
-  fi
-  if systemctl is-active --quiet "$service"; then
-    sudo touch "$backup/was-active"
-  fi
-  if [[ $(systemctl show "$service" -p LoadState --value) == loaded ]]; then
-    sudo systemctl stop "$service"
-  fi
-  if pgrep -u "$old_uid" >/dev/null; then echo "STOP: account still in use"; exit 1; fi
-  if [[ $old_gid != "$monitor_gid" ]]; then sudo groupmod -g "$monitor_gid" "$account"; fi
-  sudo usermod -u "$monitor_uid" -g "$monitor_gid" "$account"
-  if sudo test -d "$cfg"; then
-    sudo find "$cfg" -xdev ! -type l -uid "$old_uid" -exec chown "$monitor_uid" {} +
-    sudo find "$cfg" -xdev ! -type l -gid "$old_gid" -exec chgrp "$monitor_gid" {} +
-  fi
-  id "$account"
-  echo "ID migration complete"
-)
-```
-
-Continue only after `ID migration complete`. If a check failed before
-the service stopped, resolve that error first. If a change failed after
-the stop, use the recovery block below.
-
-**3. Verify before continuing.** For an existing unit, run the check
-from the directory containing the candidate binary and installer.
-
-```bash
-sudo ./install.sh --systemd --check-only
-```
-
-If the existing unit already has Ceph enabled and the check passes,
-run `sudo ./install.sh --systemd` to finish the upgrade and start the
-service. To keep the existing binary instead, run
-`sudo systemctl start prometheus-libvirt-exporter`. Confirm the metrics
-on the service's configured port. For a new unit or when enabling Ceph
-for the first time, continue with step 3 below.
-
-**Recovery only.** Automatic binary rollback does not revert account
-changes. Use the original recovery directory from this compute, before
-the old IDs are reused. If opening a new shell, set `backup` to the
-printed absolute path first. Restore only after confirming the original
-IDs are free or still belong to the exporter.
-
-```bash
-(
-  set -eu
-  service=prometheus-libvirt-exporter
-  account=libvirt-exporter
-  read -r uid_before gid_before < <(sudo cat "${backup:?set the recovery directory}/ids")
-  if systemctl is-active --quiet "$service"; then sudo systemctl stop "$service"; fi
-  if [[ $(getent group "$account" | cut -d: -f3) != "$gid_before" ]]; then
-    sudo groupmod -g "$gid_before" "$account"
-  fi
-  sudo usermod -u "$uid_before" -g "$gid_before" "$account"
-  if sudo test -f "$backup/permissions"; then
-    sudo setfacl --restore="$backup/permissions"
-  fi
-  if sudo test -f "$backup/was-active"; then sudo systemctl start "$service"; fi
-  id "$account"
-)
-```
-
-Restoring the old IDs also restores any previous libvirt access problem.
-See [groupmod](https://man7.org/linux/man-pages/man8/groupmod.8.html),
-[usermod](https://man7.org/linux/man-pages/man8/usermod.8.html) and
-[setfacl](https://man7.org/linux/man-pages/man1/setfacl.1.html) for the
-effects on file ownership and permission restoration.
-
-</details>
 
 The account must be authorized for read-only monitoring
 (`org.libvirt.unix.monitor` with Polkit). The Linux identity and
@@ -338,8 +183,7 @@ Use a dedicated read-only Ceph client. The examples use pools
 `volumes` and `vms`. Replace both names with your actual pools.
 If the client already exists, skip the administration block.
 
-<details>
-<summary>Only if you need a new Ceph client · run on the Ceph administration host</summary>
+#### A3a. Create a read-only client if needed on the Ceph administration host
 
 Use an identity authorized to create clients on the storage cluster.
 Verify the FSID against the intended cluster. Replace `volumes` and `vms`
@@ -361,9 +205,9 @@ client. Do not distribute an administrator key or reuse the Cinder key.
 Use your secret deployment mechanism to deliver the keyring and matching
 Ceph configuration to each compute. Keep keys out of Git and shell output.
 
-</details>
+#### A3b. Copy the config and keyring to the compute
 
-On the **compute**, stage the matching Ceph config and keyring in a
+Stage the matching Ceph config and keyring in a
 root-only directory outside the Git checkout. The example uses
 `/root/ceph-input`. Change the source path and filenames to match your
 files. The commands below copy both files and assign the monitoring group.
@@ -377,13 +221,12 @@ sudo install -o root -g "$monitor_gid" -m 0640 "$src/primary.client.libvirt-expo
 ```
 
 The service user must be able to read both files.
-Create `/etc/libvirt-exporter/clusters.yml` with **one** of these examples.
+Create `/etc/libvirt-exporter/clusters.yml` using **A3c** or **A3d**, then go to step 4.
 These examples replace the file. Save any existing configuration first.
 Use the client ID without the `client.` prefix. Ensure each config has
 `mon_host` or set `monitors` explicitly in its cluster entry.
 
-<details>
-<summary>One cluster</summary>
+#### A3c. One cluster
 
 ```bash
 sudo install -o root -g "$monitor_gid" -m 0640 /dev/null "$cfg/clusters.yml" &&
@@ -399,10 +242,9 @@ clusters:
 YAML
 ```
 
-</details>
+Skip A3d if you used A3c.
 
-<details>
-<summary>Two clusters</summary>
+#### A3d. Two clusters
 
 The first two commands copy the second pair of files. Use distinct monitor endpoints.
 
@@ -430,13 +272,10 @@ clusters:
 YAML
 ```
 
-</details>
-
 ### 4. Start the host service
 
-Choose **one** block. Use the first for a new unit, including when
-the binary already exists. If the unit already exists but lacks Ceph,
-use the second. Only use the third for manual installation.
+Choose **A4a** for a new unit, **A4b** to add Ceph to an existing unit,
+or **A4c** for manual installation. After your chosen procedure, go to step 5.
 
 Run the check first. Continue only if it succeeds. The installer tests
 libvirt and runs `rbd info` on at most one eligible disk per cluster.
@@ -445,8 +284,7 @@ For TLS or authentication add `--web-config /etc/libvirt-exporter/web.yml`
 to both commands. With this option the startup check verifies the listener
 only. Verify authenticated metrics yourself.
 
-<details>
-<summary>New unit · install with install.sh</summary>
+#### A4a. New unit with install.sh
 
 ```bash
 sudo ./install.sh --systemd --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
@@ -461,10 +299,9 @@ sudo ./install.sh --systemd --ceph-config /etc/libvirt-exporter/clusters.yml
 The installer backs up an old binary and creates the missing unit.
 It checks the listener and plain HTTP scrape before enabling the service.
 
-</details>
+**If A4a succeeded, skip to step 5.**
 
-<details>
-<summary>Existing unit · enable Ceph for the first time</summary>
+#### A4b. Enable Ceph on an existing unit
 
 Save the existing unit and drop-ins before editing.
 
@@ -484,7 +321,6 @@ ExecStart=
 ExecStart=/opt/prometheus-libvirt-exporter/prometheus-libvirt-exporter --web.listen-address=:9000 --libvirt.uri=/run/libvirt/libvirt-sock-ro --collector.ceph-rbd --ceph.config.file=/etc/libvirt-exporter/clusters.yml
 ```
 
-
 ```bash
 sudo systemctl daemon-reload
 sudo ./install.sh --systemd --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
@@ -499,10 +335,9 @@ sudo ./install.sh --systemd --ceph-config /etc/libvirt-exporter/clusters.yml
 Binary rollback does not undo an edited drop-in. Restore the previous
 service settings if needed.
 
-</details>
+**If A4b succeeded, skip to step 5.**
 
-<details>
-<summary>New unit · manual installation without install.sh</summary>
+#### A4c. Manual installation of a new unit
 
 Copy the binary to the service directory so the account can execute it
 even if the checkout is under /root. Stop if the check fails.
@@ -554,8 +389,6 @@ sudo systemctl is-active prometheus-libvirt-exporter
 sudo journalctl -u prometheus-libvirt-exporter -n 20 --no-pager
 ```
 
-</details>
-
 ### 5. Verify systemd and RBD metrics
 
 Run on the compute. For authenticated HTTPS use the configured URL, CA
@@ -591,10 +424,9 @@ sudo ss -H -ltnp 'sport = :9000'
 sudo test -S /run/libvirt/libvirt-sock-ro && echo "Socket found" || echo "STOP: check the socket path"
 ```
 
-Open **one** of the following blocks. It sets `$image` for this session.
+Choose **B1a** or **B1b** to set `$image`, then verify the image.
 
-<details>
-<summary>Pull from your registry</summary>
+#### B1a. Pull from your registry
 
 On the compute, replace the example registry, repository and tag with
 your published Ceph-enabled image. For a private registry, authenticate
@@ -610,10 +442,9 @@ For the scripted install, copy the matching `install.sh` to the compute
 and change into its directory. If you only have the image, use the
 manual Docker block in step 4.
 
-</details>
+If you pulled the image, go directly to B1c.
 
-<details>
-<summary>Build the Ceph image from source</summary>
+#### B1b. Build the Ceph image from source
 
 Replace `BRANCH_OR_TAG`. Skip cloning if already in the desired checkout.
 
@@ -652,7 +483,7 @@ alongside `CEPH_RELEASE=squid` in the command above. If building elsewhere,
 transfer the image and matching `install.sh` to the compute and set `image`
 to the local tag there.
 
-</details>
+#### B1c. Verify the image from either source
 
 Check all three versions before proceeding. A missing `rbd` or
 `ceph-conf` usually means the image lacks the Ceph client.
@@ -665,11 +496,10 @@ sudo docker run --rm --network none --entrypoint ceph-conf "$image" --version
 
 ### 2. Select the container identity
 
-Open **one** of the two blocks. Keep this Bash session open for the
+Choose **B2a** for Kolla or **B2b** for native libvirt. Keep this Bash session open for the
 following steps. The shell variables hold numeric IDs, never Ceph secrets.
 
-<details>
-<summary>Kolla · libvirt runs inside nova_libvirt</summary>
+#### B2a. Kolla with nova_libvirt
 
 Use Docker below, or substitute Podman if it runs Nova. These examples
 assume shared user namespaces. Check translated IDs separately if remapped.
@@ -711,12 +541,9 @@ account or group would gain access.
 
 Use the detected pair directly. Docker requires no host exporter account.
 
-</details>
+#### B2b. Native libvirt
 
-<details>
-<summary>Native · libvirt runs directly on the host</summary>
-
-**Native libvirt only**. Use a local account authorized for read-only access.
+Skip this section for Kolla. Use a local account authorized for read-only access.
 
 ```sh
 id libvirt-exporter >/dev/null 2>&1 || sudo useradd --system --user-group --no-create-home \
@@ -725,8 +552,6 @@ monitor_uid=$(id -u libvirt-exporter) || exit 1
 monitor_gid=$(id -g libvirt-exporter) || exit 1
 exporter_user="$monitor_uid:$monitor_gid"
 ```
-
-</details>
 
 The account must be authorized for read-only monitoring
 (`org.libvirt.unix.monitor` with Polkit). The Linux identity and
@@ -741,8 +566,7 @@ Use a dedicated read-only Ceph client. The examples use pools
 `volumes` and `vms`. Replace both names with your actual pools.
 If the client already exists, skip the administration block.
 
-<details>
-<summary>Only if you need a new Ceph client · run on the Ceph administration host</summary>
+#### B3a. Create a read-only client if needed on the Ceph administration host
 
 Use an identity authorized to create clients on the storage cluster.
 Verify the FSID against the intended cluster. Replace `volumes` and `vms`
@@ -764,9 +588,9 @@ client. Do not distribute an administrator key or reuse the Cinder key.
 Use your secret deployment mechanism to deliver the keyring and matching
 Ceph configuration to each compute. Keep keys out of Git and shell output.
 
-</details>
+#### B3b. Copy the config and keyring to the compute
 
-On the **compute**, stage the matching Ceph config and keyring in a
+Stage the matching Ceph config and keyring in a
 root-only directory outside the Git checkout. The example uses
 `/root/ceph-input`. Change the source path and filenames to match your
 files. The commands below copy both files and assign the monitoring group.
@@ -780,13 +604,12 @@ sudo install -o root -g "$monitor_gid" -m 0640 "$src/primary.client.libvirt-expo
 ```
 
 Docker mounts this directory read-only. Keep unrelated secrets outside it.
-Create `/etc/libvirt-exporter/clusters.yml` with **one** of these examples.
+Create `/etc/libvirt-exporter/clusters.yml` using **B3c** or **B3d**, then go to step 4.
 These examples replace the file. Save any existing configuration first.
 Use the client ID without the `client.` prefix. Ensure each config has
 `mon_host` or set `monitors` explicitly in its cluster entry.
 
-<details>
-<summary>One cluster</summary>
+#### B3c. One cluster
 
 ```bash
 sudo install -o root -g "$monitor_gid" -m 0640 /dev/null "$cfg/clusters.yml" &&
@@ -802,10 +625,9 @@ clusters:
 YAML
 ```
 
-</details>
+Skip B3d if you used B3c.
 
-<details>
-<summary>Two clusters</summary>
+#### B3d. Two clusters
 
 The first two commands copy the second pair of files. Use distinct monitor endpoints.
 
@@ -833,12 +655,10 @@ clusters:
 YAML
 ```
 
-</details>
-
 ### 4. Start or replace the container
 
-Choose **one** block. The installer creates a new container. For an
-existing container use the second block.
+Choose **B4a** for a new container or **B4b** for replacement or manual setup.
+After your chosen procedure, go to step 5.
 
 Run the check first. Continue only if it succeeds. The installer tests
 libvirt and runs `rbd info` on at most one eligible disk per cluster.
@@ -847,8 +667,7 @@ For TLS or authentication add `--web-config /etc/libvirt-exporter/web.yml`
 to both commands. With this option the startup check verifies the listener
 only. Verify authenticated metrics yourself.
 
-<details>
-<summary>New container · install with install.sh</summary>
+#### B4a. New container with install.sh
 
 Run from the directory containing `install.sh`. The script uses host
 networking, a read-only socket and a read-only configuration mount.
@@ -869,10 +688,9 @@ The script uses `ss` and `curl` on the host. It sets the restart policy to
 `unless-stopped` after verification. If the image flag is omitted it uses
 `prometheus-libvirt-exporter:local-ceph`.
 
-</details>
+**If B4a succeeded, skip to step 5.**
 
-<details>
-<summary>Existing container or no installer · manual Docker commands</summary>
+#### B4b. Existing container or manual deployment
 
 Preserve existing web flags and mount the corresponding certificates if required.
 
@@ -916,8 +734,6 @@ sudo docker run -d --name prometheus-libvirt-exporter \
 sudo docker logs --tail 20 prometheus-libvirt-exporter
 ```
 
-</details>
-
 ### 5. Verify Docker and RBD metrics
 
 Run on the compute. For authenticated HTTPS use the configured URL, CA
@@ -940,7 +756,6 @@ Once the checks pass, installation is complete. For a new scrape job, continue t
 Keep the account, keyrings, YAML, unit and drop-ins in place.
 
 ### 1. Inspect the current unit
-
 
 ```bash
 sudo systemctl cat prometheus-libvirt-exporter
@@ -976,7 +791,6 @@ CGO_ENABLED=0 go build -trimpath -mod=vendor \
 ```
 
 ### 3. Check and upgrade
-
 
 ```bash
 # Check the candidate as the service user without restarting.
@@ -1205,6 +1019,206 @@ restore the saved container or launch the previous image with the original
 settings. To keep libvirt monitoring while disabling Ceph, remove both
 `--collector.ceph-rbd` and `--ceph.config.file`, then restart the chosen
 installation. Verify the same Prometheus target after rollback.
+
+### RBD query failed with info exit status 13
+
+The exporter reached the [RBD image metadata request](https://docs.ceph.com/en/latest/man/8/rbd/)
+before the usage query. Exit status 13 suggests an access problem. It
+does not identify whether local file access, authentication or pool
+permissions failed. No restart is required for these checks.
+
+**1. Identify the failing image and the exact client.** Read the cluster
+name and `pool/image` from the warning. Check the active unit for the
+service user and YAML path. Inspect only the matching YAML entry locally.
+Do not print keyring contents.
+
+```bash
+sudo systemctl show prometheus-libvirt-exporter -p User -p Group -p ExecStart
+```
+
+**2. Run the same read-only query as the service user.** The example
+uses the primary cluster from this guide with automatic monitor discovery.
+Replace the paths, client ID and image with the values for the failing
+cluster. Use the ID without the `client.` prefix. If the YAML contains
+explicit `monitors`, set `mon` to those comma-separated endpoints instead
+of using `ceph-conf`. Use the `v2:` prefix for port 3300.
+
+```bash
+svc=libvirt-exporter
+conf=/etc/libvirt-exporter/ceph/primary.conf
+keyring=/etc/libvirt-exporter/ceph/primary.client.libvirt-exporter.keyring
+client=libvirt-exporter
+image=volumes/volume-UUID
+
+# Inspect permissions along the entire path without reading the secrets.
+sudo namei -l "$conf" "$keyring"
+sudo -u "$svc" test -r "$conf" && echo 'Config readable' || echo 'STOP: config unreadable'
+sudo -u "$svc" test -r "$keyring" && echo 'Keyring readable' || echo 'STOP: keyring unreadable'
+```
+
+Continue only when both files are readable. Keep standard error visible.
+
+```bash
+mon=$(sudo -u "$svc" ceph-conf -c "$conf" -n "client.$client" --lookup mon_host) &&
+  sudo -u "$svc" rbd --conf "$conf" --id "$client" -m "$mon" \
+    --keyring "$keyring" info "$image" --format json >/dev/null
+echo "exit=$?"
+```
+
+For Docker, run the two Ceph commands with
+`sudo docker exec prometheus-libvirt-exporter` in place of `sudo -u "$svc"`.
+Use the paths inside the container.
+
+**3. Follow the first failing check.**
+
+| Result | Next step |
+| --- | --- |
+| Config or keyring unreadable | Check parent directory traversal, file ownership, group access and any read-only container mounts. Keep the keyring private. |
+| Missing key or authentication error | Check the client name, keyring section and selected monitors against the intended Ceph cluster. |
+| Access denied on one pool | Ask the Ceph administrator to verify the [read-only RBD capabilities](https://docs.ceph.com/en/latest/rados/operations/user-management/) for that exact pool and client. The YAML pool list only filters collection. |
+| Exit 0 | Compare the actual service arguments, identity, mounts and monitor endpoints with the test. Check for a new warning after the next scan. |
+
+A successful `--check-only` may have sampled a different image from
+the same cluster. Always retry the image named in the warning.
+
+### Fix an existing Kolla account
+
+**Only for systemd on Kolla when the existing UID or GID differs.**
+
+Both `--check-only` and installation stop at the same identity check.
+The installer found the service account by **name**. A previous “No host
+user found” only means the **target number** was free. Reinstalling the
+binary cannot fix this mismatch.
+
+Use this procedure only for a dedicated local `libvirt-exporter` user
+and private group on a compute sharing the container's user namespace.
+It changes the host account. Leave `nova_libvirt`, the VMs and the Ceph
+client unchanged. For a Docker exporter, skip this procedure entirely.
+
+**1. Inspect the current state before stopping anything.** Run from the
+checkout in one Bash session. Substitute Podman if it runs libvirt.
+
+```bash
+account=libvirt-exporter
+service=prometheus-libvirt-exporter
+cfg=/etc/libvirt-exporter
+old_uid=$(id -u "$account")
+old_gid=$(id -g "$account")
+monitor_uid=$(sudo docker exec nova_libvirt id -u prometheus)
+monitor_gid=$(sudo docker exec nova_libvirt id -g prometheus)
+printf 'Host %s:%s -> Kolla %s:%s\n' "$old_uid" "$old_gid" "$monitor_uid" "$monitor_gid"
+getent group "$account"
+getent passwd | awk -F: -v g="$old_gid" '$4 == g {print $1}'
+systemctl show "$service" -p LoadState -p ActiveState -p User -p Group
+if sudo test -d "$cfg"; then sudo find "$cfg" -xdev -printf '%U:%G %m %p\n'; fi
+```
+
+Example output starts with `Host 996:986 -> Kolla 42472:42472`. Use
+the detected numbers. Stop if the group is shared, another service uses
+the account, or the unit uses numeric IDs. Check for files outside
+`/etc/libvirt-exporter`, including TLS files, and named ACLs or policies
+that reference the old IDs. Handle those separately before proceeding.
+If the directory does not exist yet, the migration skips file changes.
+
+**2. Back up permissions and migrate the IDs.** The block below requires
+`getfacl` and `setfacl` (Ubuntu package `acl`). It checks both target IDs
+before stopping the exporter. Keep the printed backup path. Only files
+and directories matching the previous owner or group are updated.
+
+```bash
+backup=$(sudo mktemp -d /root/libvirt-exporter-ids.XXXXXXXX)
+echo "Recovery directory: $backup"
+(
+  set -eu
+  [[ $backup == /root/libvirt-exporter-ids.???????? ]]
+  for number in "$old_uid" "$old_gid" "$monitor_uid" "$monitor_gid"; do
+    [[ $number =~ ^[1-9][0-9]*$ ]]
+  done
+  grep -q "^$account:" /etc/passwd
+  grep -q "^$account:[^:]*:$old_gid:$" /etc/group
+  test "$(id -gn "$account")" = "$account"
+  test "$(getent passwd | awk -F: -v g="$old_gid" '$4 == g {print $1}')" = "$account"
+  check_free() {
+    if getent "$1" "$2" >/dev/null; then
+      echo "STOP: $1 ID $2 already belongs to another identity" >&2
+      return 1
+    else
+      test "$?" -eq 2
+    fi
+  }
+  if [[ $old_uid != "$monitor_uid" ]]; then check_free passwd "$monitor_uid"; fi
+  if [[ $old_gid != "$monitor_gid" ]]; then check_free group "$monitor_gid"; fi
+  printf '%s %s\n' "$old_uid" "$old_gid" | sudo tee "$backup/ids" >/dev/null
+  if sudo test -d "$cfg"; then
+    command -v setfacl >/dev/null
+    sudo sh -c 'getfacl -R -P -p -n "$1" > "$2/permissions"' sh "$cfg" "$backup"
+  fi
+  if systemctl is-active --quiet "$service"; then
+    sudo touch "$backup/was-active"
+  fi
+  if [[ $(systemctl show "$service" -p LoadState --value) == loaded ]]; then
+    sudo systemctl stop "$service"
+  fi
+  if pgrep -u "$old_uid" >/dev/null; then echo "STOP: account still in use"; exit 1; fi
+  if [[ $old_gid != "$monitor_gid" ]]; then sudo groupmod -g "$monitor_gid" "$account"; fi
+  sudo usermod -u "$monitor_uid" -g "$monitor_gid" "$account"
+  if sudo test -d "$cfg"; then
+    sudo find "$cfg" -xdev ! -type l -uid "$old_uid" -exec chown "$monitor_uid" {} +
+    sudo find "$cfg" -xdev ! -type l -gid "$old_gid" -exec chgrp "$monitor_gid" {} +
+  fi
+  id "$account"
+  echo "ID migration complete"
+)
+```
+
+Continue only after `ID migration complete`. If a check failed before
+the service stopped, resolve that error first. If a change failed after
+the stop, use the recovery block below.
+
+**3. Verify before continuing.** For an existing unit, run the check
+from the directory containing the candidate binary and installer.
+
+```bash
+sudo ./install.sh --systemd --check-only
+```
+
+If the existing unit already has Ceph enabled and the check passes,
+run `sudo ./install.sh --systemd` to finish the upgrade and start the
+service. To keep the existing binary instead, run
+`sudo systemctl start prometheus-libvirt-exporter`. Confirm the metrics
+on the service's configured port. For a new unit or when enabling Ceph
+for the first time, return to [systemd step 3](#3-copy-the-ceph-files-and-configure-collection).
+
+**Recovery only.** Automatic binary rollback does not revert account
+changes. Use the original recovery directory from this compute, before
+the old IDs are reused. If opening a new shell, set `backup` to the
+printed absolute path first. Restore only after confirming the original
+IDs are free or still belong to the exporter.
+
+```bash
+(
+  set -eu
+  service=prometheus-libvirt-exporter
+  account=libvirt-exporter
+  read -r uid_before gid_before < <(sudo cat "${backup:?set the recovery directory}/ids")
+  if systemctl is-active --quiet "$service"; then sudo systemctl stop "$service"; fi
+  if [[ $(getent group "$account" | cut -d: -f3) != "$gid_before" ]]; then
+    sudo groupmod -g "$gid_before" "$account"
+  fi
+  sudo usermod -u "$uid_before" -g "$gid_before" "$account"
+  if sudo test -f "$backup/permissions"; then
+    sudo setfacl --restore="$backup/permissions"
+  fi
+  if sudo test -f "$backup/was-active"; then sudo systemctl start "$service"; fi
+  id "$account"
+)
+```
+
+Restoring the old IDs also restores any previous libvirt access problem.
+See [groupmod](https://man7.org/linux/man-pages/man8/groupmod.8.html),
+[usermod](https://man7.org/linux/man-pages/man8/usermod.8.html) and
+[setfacl](https://man7.org/linux/man-pages/man1/setfacl.1.html) for the
+effects on file ownership and permission restoration.
 
 ## Reference
 
