@@ -81,7 +81,7 @@ scrapers before installing. Both modes listen on all interfaces.
 | Kolla | `--systemd` | Reads both IDs from `prometheus` inside `nova_libvirt` and creates a matching account and group if free |
 | Kolla | `--docker` | Passes both IDs directly to Docker without creating a host user |
 
-Kolla 2026.1 [defaults to UID:GID `42472:42472`](https://github.com/openstack/kolla/blob/stable/2026.1/kolla/common/users.py#L264-L267)
+Kolla [defaults to UID:GID `42472:42472`](https://github.com/openstack/kolla/blob/master/kolla/common/users.py#L264-L267)
 for `prometheus`. The installer reads the actual IDs from `nova_libvirt`
 so custom images can use different values.
 

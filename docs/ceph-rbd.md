@@ -90,7 +90,7 @@ following steps. The shell variables hold numeric IDs, never Ceph secrets.
 
 #### A2a. Kolla with nova_libvirt
 
-Kolla 2026.1 [sets UID:GID `42472:42472` by default](https://github.com/openstack/kolla/blob/stable/2026.1/kolla/common/users.py#L264-L267)
+Kolla [sets UID:GID `42472:42472` by default](https://github.com/openstack/kolla/blob/master/kolla/common/users.py#L264-L267)
 for `prometheus` inside `nova_libvirt`. Custom images can override either
 ID. Use the values reported below. `install.sh` detects them automatically.
 
@@ -514,7 +514,7 @@ following steps. The shell variables hold numeric IDs, never Ceph secrets.
 
 #### B2a. Kolla with nova_libvirt
 
-Kolla 2026.1 [sets UID:GID `42472:42472` by default](https://github.com/openstack/kolla/blob/stable/2026.1/kolla/common/users.py#L264-L267)
+Kolla [sets UID:GID `42472:42472` by default](https://github.com/openstack/kolla/blob/master/kolla/common/users.py#L264-L267)
 for `prometheus` inside `nova_libvirt`. Custom images can override either
 ID. Use the values reported below. `install.sh` detects them automatically.
 
