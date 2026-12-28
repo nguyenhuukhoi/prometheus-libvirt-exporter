@@ -679,15 +679,12 @@ the GID in step 3 to set file permissions.
 **Get the script.** If you built the image from source, stay in the
 repository directory and skip this download.
 
-If you pulled the image from a registry, run these commands on the compute
-to download the latest `install.sh` from the `feat/modernize-exporter` branch.
-Keep the same shell open for the next commands.
+If you pulled the image from a registry, download `install.sh` into your
+current directory on the compute. Run the remaining commands there.
 
 ```bash
-sudo mkdir -p /opt/prometheus-libvirt-exporter
-cd /opt/prometheus-libvirt-exporter || exit 1
-sudo curl -fsSL "https://raw.githubusercontent.com/nguyenhuukhoi/prometheus-libvirt-exporter/feat/modernize-exporter/install.sh" \
-  -o install.sh && sudo chmod 0755 install.sh
+curl -fsSL "https://raw.githubusercontent.com/nguyenhuukhoi/prometheus-libvirt-exporter/feat/modernize-exporter/install.sh" \
+  -o install.sh && chmod +x install.sh
 ```
 
 **Check access.** Run this from the directory containing `install.sh`.
