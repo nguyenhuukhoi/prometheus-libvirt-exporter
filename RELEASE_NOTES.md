@@ -13,6 +13,11 @@ automatically detect Kolla UID/GID and support `--check-only` with
 `--ceph-config`. Docker uses a local image and systemd uses a host binary.
 Explicit numeric overrides now require both `--uid` and `--gid`.
 
+Rerun `install.sh --systemd` for a [binary upgrade](docs/ceph-rbd.md#install-or-upgrade-with-systemd).
+It checks the candidate with the current unit arguments, preserves the
+unit and restores the previous binary if restart or verification fails.
+The Docker installer still requires manual replacement of existing containers.
+
 ## Before upgrading
 
 | Check | Action |

@@ -41,10 +41,16 @@ case ${0##*/} in
     ss) if [[ $2 == -ltnp ]]; then echo 'users:(("exporter",pid=123,fd=3))'; fi ;;
     systemctl)
         case "$*" in
-            *LoadState*) echo not-found ;;
+            *LoadState*) if [[ -f $TEST_UNIT ]]; then echo loaded; else echo not-found; fi ;;
+            *ExecStart*) echo "{ path=$TEST_DEST ; argv[]=$TEST_DEST ${TEST_ARGS:---web.listen-address=:9000 --libvirt.uri=$TEST_SOCKET} ; ignore_errors=no ; }" ;;
+            *' User '*) echo libvirt-exporter ;;
+            restart*) [[ ${FAIL_RESTART:-} != yes ]] ;;
+            is-active*) [[ ${INACTIVE:-} != yes ]] ;;
             *MainPID*) echo 123 ;;
         esac ;;
-    curl) echo "libvirt_exporter_scrape_success $HEALTH" ;;
+    curl)
+        if [[ ${FAIL_NEW:-} == yes ]] && grep -q 'version two' "$TEST_DEST"; then exit 1; fi
+        echo "libvirt_exporter_scrape_success $HEALTH" ;;
 esac
 EOF
 chmod +x bin/mock
@@ -55,6 +61,9 @@ echo "$*" >> "$LOG"
 [[ $1 == --check-config && $TEST_UID == 42472 && $TEST_GID == 43000 ]]
 EOF
 export TEST_UID=42472 TEST_GID=43000 HEALTH=1 RUNTIME=host
+export TEST_UNIT="$tmp/etc/systemd/system/prometheus-libvirt-exporter.service"
+export TEST_DEST="$tmp/opt/prometheus-libvirt-exporter/prometheus-libvirt-exporter"
+export TEST_SOCKET="$tmp/libvirt-sock-ro"
 run_install() { bash install --socket "$tmp/libvirt-sock-ro" "$@"; }
 for RUNTIME in host docker podman; do
     if [[ $RUNTIME != host ]]; then
@@ -72,7 +81,7 @@ grep -F 'UID 996 will not be changed' output
 if TEST_GID=986 run_install --systemd --check-only > output 2>&1; then exit 1; fi
 grep -F 'GID 986 will not be changed' output
 if run_install --systemd --check-only --uid 996 --gid 43000; then exit 1; fi
-if grep -E '^(groupadd|useradd|systemctl) ' "$LOG"; then exit 1; fi
+if grep -E '^(groupadd|useradd|systemctl (start|enable|restart|stop)) ' "$LOG"; then exit 1; fi
 for taken in passwd:42472 group:43000; do
     if NEW=yes TAKEN=$taken run_install --systemd; then exit 1; fi
 done
@@ -81,12 +90,52 @@ NEW=yes run_install --systemd
 test -e "$LOG.created"
 grep -Fx 'User=libvirt-exporter' etc/systemd/system/prometheus-libvirt-exporter.service
 grep -Fx 'systemctl enable prometheus-libvirt-exporter' "$LOG"
-if run_install --systemd; then exit 1; fi
-rm etc/systemd/system/prometheus-libvirt-exporter.service opt/prometheus-libvirt-exporter/prometheus-libvirt-exporter
-rmdir opt/prometheus-libvirt-exporter
+cp "$TEST_UNIT" original.unit
+cp "$TEST_DEST" original.binary
+echo '# version two' >> prometheus-libvirt-exporter
+: > "$LOG"
+run_install --systemd --check-only
+if run_install --systemd --ceph-config /etc/other.yml; then exit 1; fi
+if run_install --systemd --binary /bin/false; then exit 1; fi
+cmp original.binary "$TEST_DEST"
+if grep -E '^systemctl (stop|start|restart|enable)' "$LOG"; then exit 1; fi
+if TEST_ARGS='--web.listen-address=$ADDRESS' run_install --systemd; then exit 1; fi
+if TEST_ARGS="--libvirt.uri=$TEST_SOCKET --web.config.file=/etc/web.yml" run_install --systemd --web-config /etc/wrong.yml; then exit 1; fi
+if grep -E '^systemctl (stop|start|restart|enable)' "$LOG"; then exit 1; fi
+for failure in FAIL_NEW FAIL_RESTART; do
+    : > "$LOG"
+    if env "$failure=yes" bash install --systemd --socket "$TEST_SOCKET" > output 2>&1; then exit 1; fi
+    grep -F 'Previous binary restored and service verified' output
+    cmp original.binary "$TEST_DEST"
+    cmp original.unit "$TEST_UNIT"
+    grep -Fx 'systemctl start prometheus-libvirt-exporter' "$LOG"
+done
+: > "$LOG"
+if INACTIVE=yes FAIL_RESTART=yes run_install --systemd; then exit 1; fi
+if grep -F 'systemctl start ' "$LOG"; then exit 1; fi
+cmp original.binary "$TEST_DEST"
+: > "$LOG"
+TEST_ARGS="--libvirt.uri=$TEST_SOCKET --collector.ceph-rbd --ceph.config.file=/etc/clusters.yml --web.config.file=/etc/web.yml" \
+    run_install --systemd --ceph-config /etc/clusters.yml
+grep -Fq -- "--check-config --libvirt.uri=$TEST_SOCKET --collector.ceph-rbd --ceph.config.file=/etc/clusters.yml --web.config.file=/etc/web.yml" "$LOG"
+grep -Fx 'systemctl restart prometheus-libvirt-exporter' "$LOG"
+if grep -F 'systemctl enable' "$LOG"; then exit 1; fi
+cmp original.unit "$TEST_UNIT"
+cmp original.binary "$TEST_DEST".bak.*
+cmp prometheus-libvirt-exporter "$TEST_DEST"
+rm "$TEST_UNIT"
+cp original.binary "$TEST_DEST"
+if HEALTH=0 run_install --systemd; then exit 1; fi
+cmp original.binary "$TEST_DEST"
+test ! -e "$TEST_UNIT"
+run_install --systemd
+cmp prometheus-libvirt-exporter "$TEST_DEST"
+test -f "$TEST_UNIT"
+rm "$TEST_UNIT" "$TEST_DEST"
 : > "$LOG"
 if HEALTH=0 run_install --systemd; then exit 1; fi
 grep -Fx 'systemctl stop prometheus-libvirt-exporter' "$LOG"
+test ! -e "$TEST_UNIT" && test ! -e "$TEST_DEST" || exit 1
 if grep -F 'systemctl enable' "$LOG"; then exit 1; fi
 
 # Native libvirt uses the host account. Kolla supplies both IDs, even

@@ -130,11 +130,13 @@ for keyring permissions, registry images and manual deployment.
   Docker mounts the dedicated /etc/libvirt-exporter tree read-only when
   either config flag is present. Keep all referenced files there and
   exclude unrelated secrets.
-- Use the installer for first installs. Upgrade existing deployments
-  manually. After startup the script checks the listener and plain HTTP
-  scrape before enabling boot startup or Docker restart. With a web
-  config, verify authenticated metrics separately. Failed startup leaves
-  files or a stopped container for inspection.
+- Rerun [`--systemd`](docs/ceph-rbd.md#install-or-upgrade-with-systemd)
+  to upgrade the binary under /opt. The script preserves the existing
+  unit and its arguments, saves a backup and restores it if startup or
+  health checks fail. Omit config flags to inherit the unit's settings.
+  Upgrade existing Docker containers manually.
+- The script checks the listener and plain HTTP scrape. With a web
+  config it checks the listener only. Verify authenticated metrics separately.
 
 To check an installed binary directly, use the same flags as the service.
 
