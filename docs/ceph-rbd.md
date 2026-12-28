@@ -155,7 +155,7 @@ getent group libvirt-exporter || {
 | --- | --- |
 | Both names and both numeric IDs are available | Create the account and group below before the standalone check. |
 | The existing account has the same UID and primary GID as Kolla | Reuse it and skip creation. |
-| The account has different IDs, for example `996:986` while Kolla reports `42472:42472` | Stop. The installer preserves the existing account and rejects the mismatch even if both numeric lookups printed “No host”. |
+| The account has different IDs, for example `996:986` while Kolla reports `42472:42472` | Skip account creation. Open [Fix an existing Kolla account](#fix-an-existing-kolla-account) below. |
 | Only the group name exists, or another identity owns either ID | Resolve the conflict before creating the account. Do not reassign IDs or change an unrelated group. |
 
 Run these commands **only for the first row**.
@@ -180,6 +180,148 @@ monitor_uid=$(id -u libvirt-exporter) || exit 1
 monitor_gid=$(id -g libvirt-exporter) || exit 1
 exporter_user="$monitor_uid:$monitor_gid"
 ```
+
+</details>
+
+#### Fix an existing Kolla account
+
+<details>
+<summary>Only for systemd on Kolla · Existing libvirt-exporter UID 996 will not be changed</summary>
+
+Both `--check-only` and installation stop at the same identity check.
+The installer found the service account by **name**. A previous “No host
+user found” only means the **target number** was free. Reinstalling the
+binary cannot fix this mismatch.
+
+Use this procedure only for a dedicated local `libvirt-exporter` user
+and private group on a compute sharing the container's user namespace.
+It changes the host account. Leave `nova_libvirt`, the VMs and the Ceph
+client unchanged. For a Docker exporter, skip this procedure entirely.
+
+**1. Inspect the current state before stopping anything.** Run from the
+checkout in one Bash session. Substitute Podman if it runs libvirt.
+
+```bash
+account=libvirt-exporter
+service=prometheus-libvirt-exporter
+cfg=/etc/libvirt-exporter
+old_uid=$(id -u "$account")
+old_gid=$(id -g "$account")
+monitor_uid=$(sudo docker exec nova_libvirt id -u prometheus)
+monitor_gid=$(sudo docker exec nova_libvirt id -g prometheus)
+printf 'Host %s:%s -> Kolla %s:%s\n' "$old_uid" "$old_gid" "$monitor_uid" "$monitor_gid"
+getent group "$account"
+getent passwd | awk -F: -v g="$old_gid" '$4 == g {print $1}'
+systemctl show "$service" -p LoadState -p ActiveState -p User -p Group
+if sudo test -d "$cfg"; then sudo find "$cfg" -xdev -printf '%U:%G %m %p\n'; fi
+```
+
+Example output starts with `Host 996:986 -> Kolla 42472:42472`. Use
+the detected numbers. Stop if the group is shared, another service uses
+the account, or the unit uses numeric IDs. Check for files outside
+`/etc/libvirt-exporter`, including TLS files, and named ACLs or policies
+that reference the old IDs. Handle those separately before proceeding.
+If the directory does not exist yet, the migration skips file changes.
+
+**2. Back up permissions and migrate the IDs.** The block below requires
+`getfacl` and `setfacl` (Ubuntu package `acl`). It checks both target IDs
+before stopping the exporter. Keep the printed backup path. Only files
+and directories matching the previous owner or group are updated.
+
+```bash
+backup=$(sudo mktemp -d /root/libvirt-exporter-ids.XXXXXXXX)
+echo "Recovery directory: $backup"
+(
+  set -eu
+  [[ $backup == /root/libvirt-exporter-ids.???????? ]]
+  for number in "$old_uid" "$old_gid" "$monitor_uid" "$monitor_gid"; do
+    [[ $number =~ ^[1-9][0-9]*$ ]]
+  done
+  grep -q "^$account:" /etc/passwd
+  grep -q "^$account:[^:]*:$old_gid:$" /etc/group
+  test "$(id -gn "$account")" = "$account"
+  test "$(getent passwd | awk -F: -v g="$old_gid" '$4 == g {print $1}')" = "$account"
+  check_free() {
+    if getent "$1" "$2" >/dev/null; then
+      echo "STOP: $1 ID $2 already belongs to another identity" >&2
+      return 1
+    else
+      test "$?" -eq 2
+    fi
+  }
+  if [[ $old_uid != "$monitor_uid" ]]; then check_free passwd "$monitor_uid"; fi
+  if [[ $old_gid != "$monitor_gid" ]]; then check_free group "$monitor_gid"; fi
+  printf '%s %s\n' "$old_uid" "$old_gid" | sudo tee "$backup/ids" >/dev/null
+  if sudo test -d "$cfg"; then
+    command -v setfacl >/dev/null
+    sudo sh -c 'getfacl -R -P -p -n "$1" > "$2/permissions"' sh "$cfg" "$backup"
+  fi
+  if systemctl is-active --quiet "$service"; then
+    sudo touch "$backup/was-active"
+  fi
+  if [[ $(systemctl show "$service" -p LoadState --value) == loaded ]]; then
+    sudo systemctl stop "$service"
+  fi
+  if pgrep -u "$old_uid" >/dev/null; then echo "STOP: account still in use"; exit 1; fi
+  if [[ $old_gid != "$monitor_gid" ]]; then sudo groupmod -g "$monitor_gid" "$account"; fi
+  sudo usermod -u "$monitor_uid" -g "$monitor_gid" "$account"
+  if sudo test -d "$cfg"; then
+    sudo find "$cfg" -xdev ! -type l -uid "$old_uid" -exec chown "$monitor_uid" {} +
+    sudo find "$cfg" -xdev ! -type l -gid "$old_gid" -exec chgrp "$monitor_gid" {} +
+  fi
+  id "$account"
+  echo "ID migration complete"
+)
+```
+
+Continue only after `ID migration complete`. If a check failed before
+the service stopped, resolve that error first. If a change failed after
+the stop, use the recovery block below.
+
+**3. Verify before continuing.** For an existing unit, run the check
+from the directory containing the candidate binary and installer.
+
+```bash
+sudo ./install.sh --systemd --check-only
+```
+
+If the existing unit already has Ceph enabled and the check passes,
+run `sudo ./install.sh --systemd` to finish the upgrade and start the
+service. To keep the existing binary instead, run
+`sudo systemctl start prometheus-libvirt-exporter`. Confirm the metrics
+on the service's configured port. For a new unit or when enabling Ceph
+for the first time, continue with step 3 below.
+
+**Recovery only.** Automatic binary rollback does not revert account
+changes. Use the original recovery directory from this compute, before
+the old IDs are reused. If opening a new shell, set `backup` to the
+printed absolute path first. Restore only after confirming the original
+IDs are free or still belong to the exporter.
+
+```bash
+(
+  set -eu
+  service=prometheus-libvirt-exporter
+  account=libvirt-exporter
+  read -r uid_before gid_before < <(sudo cat "${backup:?set the recovery directory}/ids")
+  if systemctl is-active --quiet "$service"; then sudo systemctl stop "$service"; fi
+  if [[ $(getent group "$account" | cut -d: -f3) != "$gid_before" ]]; then
+    sudo groupmod -g "$gid_before" "$account"
+  fi
+  sudo usermod -u "$uid_before" -g "$gid_before" "$account"
+  if sudo test -f "$backup/permissions"; then
+    sudo setfacl --restore="$backup/permissions"
+  fi
+  if sudo test -f "$backup/was-active"; then sudo systemctl start "$service"; fi
+  id "$account"
+)
+```
+
+Restoring the old IDs also restores any previous libvirt access problem.
+See [groupmod](https://man7.org/linux/man-pages/man8/groupmod.8.html),
+[usermod](https://man7.org/linux/man-pages/man8/usermod.8.html) and
+[setfacl](https://man7.org/linux/man-pages/man1/setfacl.1.html) for the
+effects on file ownership and permission restoration.
 
 </details>
 
@@ -841,6 +983,10 @@ CGO_ENABLED=0 go build -trimpath -mod=vendor \
 sudo ./install.sh --systemd --check-only
 ```
 
+If the check reports `Existing libvirt-exporter UID 996 will not be changed`
+or a GID mismatch, follow [Fix an existing Kolla account](#fix-an-existing-kolla-account)
+before retrying. Repeating the install command alone cannot fix this.
+
 If it passes, run the next command during a restart window. Omitting
 the config flags inherits existing Ceph and web settings. If the
 service user differs, pass `--user NAME` to both commands.
@@ -856,9 +1002,7 @@ verification fails, it restores the previous binary and restarts it
 if previously active. Inspect failures with
 `sudo journalctl -u prometheus-libvirt-exporter -n 30`.
 
-If Kolla reports different IDs, stop. An existing host account with
-`996:986` cannot be silently changed to `42472:42472`. Review ownership
-and libvirt permissions first. If a supplied config path conflicts with
+If a supplied config path conflicts with
 the unit, the installer stops before replacing the binary.
 
 ### 4. Verify the upgrade
@@ -1039,6 +1183,10 @@ only the obsolete RBD timer and its generated textfile. Leave unrelated
 node_exporter metrics in place.
 
 ## Troubleshooting and rollback
+
+- **Existing UID or GID will not be changed**. Follow the
+  [Kolla account migration and recovery steps](#fix-an-existing-kolla-account)
+  for a dedicated systemd account. Docker can use the detected pair directly.
 
 - **Unknown UID or GID**. Compare both values with `docker exec nova_libvirt id prometheus`.
   A valid UID alone can still produce `Failed to find group record for gid`.
