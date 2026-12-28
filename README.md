@@ -293,74 +293,9 @@ for labels set by the exporter.
 | `libvirt_domain_interface_stats_transmit_errors_total` | Counter | NIC | Transmit errors. |
 | `libvirt_domain_interface_stats_transmit_drops_total` | Counter | NIC | Transmit drops. |
 
-### RBD metrics
-
-All eight `libvirt_domain_rbd_*` metrics are **gauges**. Read them directly
-in PromQL. The error and skipped counts can decrease between scans, so
-avoid `rate()` and `increase()` on these values.
-
-The first scrape starts a background scan. Subsequent scrapes return the
-last completed results and start another scan when due. Each cluster runs
-at most one scan at a time. The default refresh interval is 10 minutes
-and the default timeout is 20 seconds per Ceph command. Only routing
-errors are computed on every scrape.
-
-#### Disk usage and capacity
-
-Each active VM disk attachment with a successful query produces three samples.
-
-For example, a 100 GiB image using 35 GiB in Ceph has a 35% allocation
-ratio. Retained snapshots can push this ratio above 100%. Use guest
-filesystem metrics for disk-full alerts because this ratio can differ
-from `df` inside the VM.
-
-```promql
-100 * libvirt_domain_rbd_used_bytes
-  / (libvirt_domain_rbd_provisioned_bytes > 0)
-```
-
-**Zero and missing data mean different things.** A zero usage sample means
-Ceph reported zero allocated bytes. If a disk was skipped or its query
-failed, all three samples for that attachment are absent from the completed
-scan. They can also be absent while the first scan is running.
-
-#### Collection health and freshness
-
-The collector counts and update timestamp describe the last completed scan
-on a compute, separately for each cluster in YAML mode. A shared image attached to two
-VMs counts as two attachments.
-
-For example, 12 discovered attachments, 2 skipped and 1 failed yield
-**9 successfully queried attachments**. Leave routing errors out of
-this calculation because unrouted disks are already excluded from the scan.
-
-```promql
-libvirt_domain_rbd_collector_disks
-  - libvirt_domain_rbd_collector_skipped
-  - libvirt_domain_rbd_collector_errors
-```
-
-To graph the age of the latest completed scan in seconds, use
-
-```promql
-time() - libvirt_domain_rbd_last_update_timestamp_seconds
-```
-
-#### RBD labels and shared images
-
-See [RBD metric labels and PromQL examples](docs/ceph-rbd.md#rbd-metric-labels)
-for the meaning of each label and which metrics support it.
-When moving from a node_exporter textfile collector,
-verify the new series first, then switch dashboard and alert job selectors
-to the libvirt exporter and retire the old collector. To count a shared
-image once per cluster, select one job and group by cluster, pool and image.
-
-```promql
-sum by (ceph_cluster, pool) (
-  max by (ceph_cluster, pool, image) (libvirt_domain_rbd_used_bytes{job="libvirt"})
-)
-```
-
+Read the eight `libvirt_domain_rbd_*` gauges directly in PromQL. Counts
+can decrease between scans. See the [Ceph guide](docs/ceph-rbd.md#rbd-metrics)
+for disk allocation, scan freshness and [shared image queries](docs/ceph-rbd.md#rbd-metric-labels).
 
 ## Example
 
