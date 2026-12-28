@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"encoding/xml"
-	"flag"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/alecthomas/kingpin/v2"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 )
@@ -19,7 +19,11 @@ const duJSON = `{"images":[{"id":"abc","provisioned_size":21474836480,"used_size
 
 func testRBD(t *testing.T) (*rbdCollector, domainMeta) {
 	t.Helper()
-	cfg := registerRBDFlags(flag.NewFlagSet("test", flag.ContinueOnError))
+	app := kingpin.New("test", "")
+	cfg := registerRBDFlags(app)
+	if _, err := app.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
 	if cfg.enabled || cfg.interval != 10*time.Minute {
 		t.Fatal("unexpected RBD defaults")
 	}

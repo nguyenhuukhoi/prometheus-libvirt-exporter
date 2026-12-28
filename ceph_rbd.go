@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -11,8 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/alecthomas/kingpin/v2"
 	"github.com/prometheus/client_golang/prometheus"
-	"go.uber.org/zap"
 )
 
 type rbdConfig struct {
@@ -21,15 +20,15 @@ type rbdConfig struct {
 	interval, timeout          time.Duration
 }
 
-func registerRBDFlags(f *flag.FlagSet) *rbdConfig {
+func registerRBDFlags(f *kingpin.Application) *rbdConfig {
 	c := new(rbdConfig)
-	f.BoolVar(&c.enabled, "collector.ceph-rbd", false, "Collect active RBD disk usage asynchronously using the rbd CLI.")
-	f.StringVar(&c.conf, "ceph.conf", "/etc/ceph/ceph.conf", "Ceph configuration file.")
-	f.StringVar(&c.user, "ceph.user", "", "Ceph client ID without client. (required for RBD).")
-	f.StringVar(&c.keyring, "ceph.keyring", "", "Client keyring path (default: Ceph configuration).")
-	f.StringVar(&c.pools, "ceph.pools", "", "Comma-separated RBD pool allowlist (default: all accessible pools on the configured cluster).")
-	f.DurationVar(&c.interval, "ceph.refresh-interval", 10*time.Minute, "Minimum interval between RBD refresh starts.")
-	f.DurationVar(&c.timeout, "ceph.timeout", 20*time.Second, "Timeout per rbd command.")
+	f.Flag("collector.ceph-rbd", "Collect active RBD disk usage asynchronously using the rbd CLI.").BoolVar(&c.enabled)
+	f.Flag("ceph.conf", "Ceph configuration file.").Default("/etc/ceph/ceph.conf").StringVar(&c.conf)
+	f.Flag("ceph.user", "Ceph client ID without client. (required for RBD).").StringVar(&c.user)
+	f.Flag("ceph.keyring", "Client keyring path (default: Ceph configuration).").StringVar(&c.keyring)
+	f.Flag("ceph.pools", "Comma-separated RBD pool allowlist (default: all accessible pools on the configured cluster).").StringVar(&c.pools)
+	f.Flag("ceph.refresh-interval", "Minimum interval between RBD refresh starts.").Default("10m").DurationVar(&c.interval)
+	f.Flag("ceph.timeout", "Timeout per rbd command.").Default("20s").DurationVar(&c.timeout)
 	return c
 }
 
@@ -188,7 +187,7 @@ func (r *rbdCollector) scan(host string, domains []domainMeta) []prometheus.Metr
 			v, snapshots, err := r.usage(image)
 			if err != nil {
 				failures++
-				logger.Warn("RBD query failed", zap.String("image", image), zap.Error(err))
+				logger.Warn("RBD query failed", "image", image, "err", err)
 				continue
 			}
 			if v == nil {

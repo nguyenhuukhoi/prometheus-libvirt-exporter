@@ -61,8 +61,9 @@ individual RPCs as fallback. Missing or unsupported counters are omitted.
 The batch uses CPU time in nanoseconds from domstats. Domain XML is read on every scrape to capture metadata changes.
 Compare `libvirt_domains_number` with the number of state samples to
 identify domains lost during collection. Check RBD health separately.
-The libvirt socket has a 30 second deadline after dialing. The HTTP write
-timeout is 45 seconds. Keep the Prometheus scrape timeout below the scrape
+The libvirt socket has a 30 second deadline after dialing. See the
+[web server settings](docs/web-config.md#web-server-settings) for HTTP
+timeouts and request limits. Keep the Prometheus scrape timeout below the scrape
 interval. The paused state description no longer assumes a user request.
 
 ## Guest swap rates

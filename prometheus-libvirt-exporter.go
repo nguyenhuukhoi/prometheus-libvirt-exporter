@@ -1,23 +1,26 @@
 package main
 
 import (
-	"flag"
 	"fmt"
-	"html"
 	"log/slog"
 	"net/http"
+	"os"
+	"path"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/alecthomas/kingpin/v2"
 	"github.com/digitalocean/go-libvirt"
 	"github.com/nguyenhuukhoi/prometheus-libvirt-exporter/libvirt_schema"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"github.com/prometheus/exporter-toolkit/web"
-	"go.uber.org/zap"
+	promversion "github.com/prometheus/common/version"
+	"github.com/prometheus/exporter-toolkit/bootstrap"
 )
 
 var (
-	logger = zap.NewNop()
+	logger = slog.Default()
 
 	libvirtUpDesc = prometheus.NewDesc(
 		prometheus.BuildFQName("libvirt", "", "up"),
@@ -307,53 +310,83 @@ func (e *LibvirtExporter) Describe(ch chan<- *prometheus.Desc) {
 }
 
 func main() {
-	logger, _ = zap.NewProduction()
-	defer logger.Sync()
-
-	var (
-		listenAddress = flag.String("web.listen-address", ":9000", "Address to listen on for web interface and telemetry.")
-		webConfig     = flag.String("web.config.file", "", "Optional exporter-toolkit YAML file for TLS and authentication.")
-		metricsPath   = flag.String("web.telemetry-path", "/metrics", "Path under which to expose metrics.")
-		libvirtURI    = flag.String("libvirt.uri", "/var/run/libvirt/libvirt-sock-ro", "Libvirt URI from which to extract metrics.")
-		driver        = flag.String("libvirt.driver", string(libvirt.QEMUSystem), fmt.Sprintf("Available drivers: %s (Default), %s, %s and %s ", libvirt.QEMUSystem, libvirt.QEMUSession, libvirt.XenSystem, libvirt.TestDefault))
-	)
-	rbd := registerRBDFlags(flag.CommandLine)
-	flag.Parse()
-
-	exporter, err := NewLibvirtExporter(*libvirtURI, libvirt.ConnectURI(*driver))
-	if err != nil {
-		panic(err)
+	promversion.Version, promversion.Revision = version, revision
+	app := kingpin.New("prometheus-libvirt-exporter", "Export libvirt domain metrics for Prometheus.")
+	uri := app.Flag("libvirt.uri", "Libvirt socket path.").Default("/var/run/libvirt/libvirt-sock-ro").String()
+	driver := app.Flag("libvirt.driver", "Libvirt connection driver.").Default(string(libvirt.QEMUSystem)).String()
+	rbd := registerRBDFlags(app)
+	runner := bootstrap.New(bootstrap.Config{
+		App:               app,
+		Name:              app.Name,
+		Description:       app.Help,
+		DefaultAddress:    ":9000",
+		ReadHeaderTimeout: 5 * time.Second,
+		MetricsHandlerFactory: func(b *bootstrap.Bootstrap) (http.Handler, error) {
+			logger = b.Logger
+			if err := validateMetricsPath(b.MetricsPath); err != nil {
+				return nil, err
+			}
+			exporter, err := NewLibvirtExporter(*uri, libvirt.ConnectURI(*driver))
+			if err != nil {
+				return nil, err
+			}
+			if rbd.enabled {
+				exporter.rbd, err = newRBDCollector(*rbd)
+				if err != nil {
+					return nil, fmt.Errorf("invalid Ceph RBD configuration: %w", err)
+				}
+			}
+			if err := b.Registry.Register(exporter); err != nil {
+				return nil, err
+			}
+			mux := http.NewServeMux()
+			mux.Handle("GET /", promhttp.HandlerFor(b.Registry, promhttp.HandlerOpts{}))
+			return mux, nil
+		},
+	})
+	// Toolkit v0.21 enables profiling by default. Keep it opt-in.
+	app.GetFlag("web.enable-pprof").Default("false")
+	if err := normalizeFlags(os.Args[1:]); err != nil {
+		logger.Error("invalid arguments", "err", err)
+		os.Exit(1)
 	}
-	if rbd.enabled {
-		exporter.rbd, err = newRBDCollector(*rbd)
-		if err != nil {
-			logger.Fatal("invalid Ceph RBD configuration", zap.Error(err))
+	if err := runner.Run(); err != nil {
+		logger.Error("exporter failed", "err", err)
+		os.Exit(1)
+	}
+}
+
+// The previous Go flag parser also accepted -name and -name=value.
+func normalizeFlags(args []string) error {
+	for i, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if len(arg) > 2 && arg[0] == '-' && arg[1] != '-' {
+			arg = "-" + arg
+			args[i] = arg
+		}
+		// Kingpin requires --no-flag for an explicit false.
+		name, value, ok := strings.Cut(arg, "=")
+		if ok && name == "--collector.ceph-rbd" {
+			enabled, err := strconv.ParseBool(value)
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			args[i] = name
+			if !enabled {
+				args[i] = "--no-collector.ceph-rbd"
+			}
 		}
 	}
-	prometheus.MustRegister(exporter)
+	return nil
+}
 
-	server := newWebServer(*listenAddress, *metricsPath, promhttp.Handler())
-	if err = web.ListenAndServe(server, webFlags(server.Addr, *webConfig), slog.Default()); err != nil {
-		logger.Fatal("web server failed", zap.Error(err))
+func validateMetricsPath(p string) error {
+	if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "{}?# \t\r\n") ||
+		(p != path.Clean(p) && p != path.Clean(p)+"/") ||
+		p == "/-/healthy" || p == "/-/ready" || p == "/debug/pprof" || strings.HasPrefix(p, "/debug/pprof/") {
+		return fmt.Errorf("invalid or reserved metrics path %q", p)
 	}
-}
-
-func webFlags(address, config string) *web.FlagConfig {
-	return &web.FlagConfig{WebListenAddresses: &[]string{address}, WebConfigFile: &config}
-}
-
-func newWebServer(address, metricsPath string, metrics http.Handler) *http.Server {
-	mux := http.NewServeMux()
-	mux.Handle("GET "+metricsPath, metrics)
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`
-			<html>
-			<head><title>Libvirt Exporter</title></head>
-			<body>
-			<h1>Libvirt Exporter</h1>
-			<p><a href='` + html.EscapeString(metricsPath) + `'>Metrics</a></p>
-			</body>
-			</html>`))
-	})
-	return &http.Server{Addr: address, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second}
+	return nil
 }

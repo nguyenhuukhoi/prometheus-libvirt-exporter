@@ -12,7 +12,6 @@ import (
 
 	"github.com/digitalocean/go-libvirt"
 	"github.com/prometheus/client_golang/prometheus"
-	"go.uber.org/zap"
 
 	"github.com/nguyenhuukhoi/prometheus-libvirt-exporter/libvirt_schema"
 )
@@ -47,7 +46,7 @@ func (e *LibvirtExporter) Collect(ch chan<- prometheus.Metric) {
 	failures, err := e.scrape(ch)
 	if err != nil {
 		failures++
-		logger.Error("libvirt scrape failed", zap.Error(err))
+		logger.Error("libvirt scrape failed", "err", err)
 	}
 	success := 0.
 	if failures == 0 {
@@ -116,7 +115,7 @@ func (e *LibvirtExporter) collectDomains(ch chan<- prometheus.Metric, l domainCl
 			go func() {
 				records, err := l.ConnectGetAllDomainStats(nil, uint32(groups), uint32(libvirt.ConnectGetAllDomainsStatsActive))
 				if err != nil {
-					logger.Warn("batch stats unavailable, using individual RPCs", zap.Error(err))
+					logger.Warn("batch stats unavailable, using individual RPCs", "err", err)
 					records = nil
 				}
 				results <- records
@@ -127,7 +126,7 @@ func (e *LibvirtExporter) collectDomains(ch chan<- prometheus.Metric, l domainCl
 		m, err := readDomain(l, d)
 		if err != nil {
 			failures++
-			logger.Warn("domain metadata unavailable", zap.String("domain", d.Name), zap.Error(err))
+			logger.Warn("domain metadata unavailable", "domain", d.Name, "err", err)
 			continue
 		}
 		metadata = append(metadata, m)
@@ -152,7 +151,7 @@ func collectDomain(ch chan<- prometheus.Metric, l domainClient, host string, m d
 	d := m.libvirtDomain
 	info, err := readStats(l, d, params)
 	if err != nil {
-		logger.Warn("domain info unavailable", zap.String("domain", d.Name), zap.Error(err))
+		logger.Warn("domain info unavailable", "domain", d.Name, "err", err)
 		return 1
 	}
 	labels := []string{m.domainName, m.instanceName, m.instanceId, m.flavorName, m.userName, m.userId, m.projectName, m.projectId, host}
@@ -165,7 +164,7 @@ func collectDomain(ch chan<- prometheus.Metric, l domainClient, host string, m d
 		return 0
 	}
 	failures := 0
-	fail := func(op string, err error) { failures++; logger.Warn(op, zap.String("domain", d.Name), zap.Error(err)) }
+	fail := func(op string, err error) { failures++; logger.Warn(op, "domain", d.Name, "err", err) }
 	if !slices.ContainsFunc(params, func(p libvirt.TypedParam) bool { return strings.HasPrefix(p.Field, "vcpu.") }) {
 		records, err := l.ConnectGetAllDomainStats([]libvirt.Domain{d}, uint32(libvirt.DomainStatsVCPU), 0)
 		if err != nil {

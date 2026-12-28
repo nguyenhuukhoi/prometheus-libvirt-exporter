@@ -7,6 +7,33 @@ actually specify users or require client certificates to restrict access.
 All authenticated users can read all metrics. Use HTTPS for Basic Auth
 because the credentials travel with every request.
 
+## Web server settings
+
+The exporter uses exporter-toolkit bootstrap. Run `--help` for all options
+and `--version` for the build version. The default listener is `:9000`.
+Repeat `--web.listen-address` for multiple listeners. They share the same
+authentication settings, including the landing page and probes.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `--web.telemetry-path` | `/metrics` | Serve metrics at a custom path. Update the Prometheus job's `metrics_path` too. |
+| `--web.max-requests` | `40` | Excess concurrent scrapes receive HTTP 503. Zero disables the limit. |
+| `--web.disable-exporter-metrics` | off | Hide `go_*`, `process_*` and `promhttp_*`. All `libvirt_*` metrics remain available. |
+| `--web.enable-pprof` | off | Enable profiling under `/debug/pprof/`. Restrict access and only enable during diagnostics. Use a non-root metrics path. |
+| `--log.level` | `info` | Choose debug, info, warn or error. |
+| `--log.format` | `logfmt` | Use `json` for JSON logging. Log fields differ from the previous logger. |
+
+Both `GET /-/healthy` and `GET /-/ready` return 200 when the web server
+is available. They do not contact libvirt or Ceph. Monitor
+`libvirt_exporter_scrape_success` separately and check the
+[RBD collector](ceph-rbd.md) if enabled.
+
+The header read timeout remains 5 seconds. Bootstrap v0.21.0 does not set
+the previous 10 second read, 45 second write or 60 second idle timeouts.
+Set these limits at a reverse proxy if required. Restrict network access
+to trusted scrapers. Existing single-dash options and explicit
+`--collector.ceph-rbd=false` are accepted.
+
 ## Exporter side
 
 On a trusted administration machine with Apache htpasswd installed,
