@@ -54,6 +54,10 @@ func newRBDSource(c rbdConfig) (rbdSource, error) {
 }
 
 func parseClusters(reader io.Reader) (*rbdClusters, error) {
+	return loadClusters(reader, lookupMonHost)
+}
+
+func loadClusters(reader io.Reader, lookup func(rbdConfig) (string, error)) (*rbdClusters, error) {
 	var cfg struct{ Clusters []clusterConfig }
 	dec := yaml.NewDecoder(reader)
 	dec.KnownFields(true)
@@ -74,14 +78,30 @@ func parseClusters(reader io.Reader) (*rbdClusters, error) {
 		if err != nil {
 			return nil, fmt.Errorf("cluster %s: %w", entry.Name, err)
 		}
+		monitors := entry.Monitors
+		if monitors == nil {
+			raw, err := lookup(collector.config)
+			if err != nil {
+				return nil, fmt.Errorf("cluster %s: read mon_host: %w", entry.Name, err)
+			}
+			monitors, err = parseMonHost(raw)
+			if err != nil {
+				return nil, fmt.Errorf("cluster %s: %w", entry.Name, err)
+			}
+			// Keep the original address vectors, including custom protocol ports.
+			collector.monHost = strings.TrimSpace(raw)
+		}
 		group.collectors = append(group.collectors, collector)
-		for _, addr := range entry.Monitors {
+		for _, addr := range monitors {
 			host, port, err := net.SplitHostPort(addr)
 			endpoint := monitorEndpoint(host, port)
 			if err != nil || endpoint == "" || group.byMonitor[endpoint] != nil {
 				return nil, fmt.Errorf("cluster %s: invalid or duplicate monitor %q", entry.Name, addr)
 			}
 			group.byMonitor[endpoint] = collector
+			if entry.Monitors == nil {
+				continue
+			}
 			// Pin both CLI calls to this allowlist, independent of the default ceph.conf.
 			if port == "3300" {
 				endpoint = "v2:" + endpoint
@@ -96,8 +116,11 @@ func parseClusters(reader io.Reader) (*rbdClusters, error) {
 }
 
 func (entry clusterConfig) collector() (*rbdCollector, error) {
-	if len(entry.Monitors) == 0 || !rbdPart.MatchString(entry.User) || strings.TrimSpace(entry.Conf) == "" || strings.TrimSpace(entry.Keyring) == "" {
-		return nil, fmt.Errorf("monitors, conf, user and keyring are required")
+	if entry.Monitors != nil && len(entry.Monitors) == 0 {
+		return nil, fmt.Errorf("omit monitors for discovery or provide at least one endpoint")
+	}
+	if !rbdPart.MatchString(entry.User) || strings.TrimSpace(entry.Conf) == "" || strings.TrimSpace(entry.Keyring) == "" {
+		return nil, fmt.Errorf("conf, user and keyring are required")
 	}
 	for _, pool := range entry.Pools {
 		if !rbdPart.MatchString(pool) {

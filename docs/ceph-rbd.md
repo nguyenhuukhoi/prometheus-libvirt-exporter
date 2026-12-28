@@ -125,10 +125,26 @@ The exporter uses `used_size` and `provisioned_size` in bytes and reads
 
 ## 3. Start a trial endpoint
 
-Save this example as `/etc/systemd/system/libvirt-exporter-rbd.service`.
-It binds to loopback on a separate port for the initial check. Choose an
-unused port. Use the compute management address and permit Prometheus
-access when ready for remote scraping.
+Run the commands in this section **on one compute host**, in the host OS
+outside the Kolla containers. The host must have the local libvirt socket,
+the exporter binary from section 1, `ceph-common` and the monitoring files
+from section 2. A Kolla-Ansible deployment node or Prometheus server
+cannot use another machine's local libvirt socket.
+
+On Ubuntu, install the tools and verify them as the service user.
+
+```sh
+sudo apt-get install --no-install-recommends ceph-common
+sudo -u libvirt-exporter rbd --version
+sudo -u libvirt-exporter ceph-conf -c /etc/ceph/ceph.conf -n client.metrics --lookup mon_host
+sudo -u libvirt-exporter test -r /etc/ceph/ceph.client.metrics.keyring
+```
+
+Save this **optional trial unit** on that compute as
+`/etc/systemd/system/libvirt-exporter-rbd.service`. It uses a separate
+loopback port. Run the curl commands on the same compute. Leave the
+production listener in place during the test. If port 19000 is occupied,
+choose a free port and update both the unit and the curl commands.
 
 ```ini
 [Unit]
@@ -186,7 +202,7 @@ Inspect each disk's `source` and its nested `host` elements.
 </source>
 ```
 
-Create `/etc/libvirt-exporter/clusters.yml` with real monitor endpoints.
+Create `/etc/libvirt-exporter/clusters.yml` on the compute.
 Keep each cluster name consistent across computes. Give the exporter
 read-only access to each configuration and keyring. Use a dedicated
 Ceph client per cluster and mount these files read-only in containers.
@@ -194,7 +210,6 @@ Ceph client per cluster and mount these files read-only in containers.
 ```yaml
 clusters:
   - name: ceph-ssd
-    monitors: ["192.0.2.11:6789", "192.0.2.12:6789"]
     conf: /etc/ceph/ssd.conf
     user: metrics
     keyring: /etc/ceph/ssd.client.metrics.keyring
@@ -202,13 +217,29 @@ clusters:
     refresh_interval: 10m
     timeout: 20s
   - name: ceph-hdd
-    monitors: ["198.51.100.11:6789", "198.51.100.12:6789"]
     conf: /etc/ceph/hdd.conf
     user: metrics
     keyring: /etc/ceph/hdd.client.metrics.keyring
     pools: [volumes, vms]
     refresh_interval: 15m
 ```
+
+When `monitors` is omitted, the exporter runs `ceph-conf` once per
+cluster at startup. For the first entry the equivalent check on the host is
+
+```sh
+sudo -u libvirt-exporter ceph-conf -c /etc/ceph/ssd.conf -n client.metrics --lookup mon_host
+```
+
+The lookup reads the local configuration. It supports v1/v2 address
+vectors, IP addresses and hostnames. A bare host matches ports 6789 and
+3300. Restart the service after changing `mon_host` or the YAML file.
+A failed lookup, empty result or conflicting endpoints prevent startup.
+To bypass discovery for one cluster, add a non-empty list such as
+`monitors: ["192.0.2.11:6789", "192.0.2.12:6789"]` to that entry.
+This replaces the discovered list. For the Docker deployment, use the
+`ceph` image target and mount the YAML, Ceph configs and keyrings at
+the paths the exporter sees inside its own container.
 
 Replace the single-cluster `--ceph.*` flags in the service command.
 Combining those flags with the YAML file fails at startup. Restart the
@@ -230,7 +261,7 @@ the selected configuration and keyring for both commands.
   local backends per compute when independent networks reuse addresses.
 - Missing, unknown or mixed monitors skip the disk before any CLI call.
   Alert on `libvirt_domain_rbd_routing_errors > 0`. Check the XML against
-  the YAML whenever a monitor is added or replaced.
+  the effective `mon_host` or manual override whenever a monitor changes.
 - Each cluster has its own cache, refresh interval (default 10m) and
   command timeout (default 20s). Omitted or empty pools allow all
   accessible pools. A slow cluster can finish after the other clusters.
@@ -244,19 +275,51 @@ each expected cluster. Verify a sample per cluster with the matching
 keyring. To roll back to single-cluster flags, first confirm that every
 selected disk belongs to that one cluster.
 
+### Enable RBD on the existing host service
+
+After verifying the trial, stop it with
+`sudo systemctl stop libvirt-exporter-rbd.service`. Check the installed
+command with `systemctl cat prometheus-libvirt-exporter`. Confirm the
+installed binary supports `--ceph.config.file` and automatic discovery.
+Use `sudo systemctl edit prometheus-libvirt-exporter` on the compute to
+override the command. Copy your existing binary path and arguments,
+including any web authentication flags, then append the RBD options.
+The following example assumes an installation under `/opt` on port 9000.
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/opt/prometheus-libvirt-exporter/prometheus-libvirt-exporter \
+  --web.listen-address=:9000 \
+  --libvirt.uri=/var/run/libvirt/libvirt-sock-ro \
+  --collector.ceph-rbd \
+  --ceph.config.file=/etc/libvirt-exporter/clusters.yml
+```
+
+Keep the monitoring files readable by the service account. Restart and
+verify one compute before repeating the procedure on the next host.
+Adapt curl for authenticated HTTPS when enabled.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl restart prometheus-libvirt-exporter
+curl -fsS http://127.0.0.1:9000/metrics | grep '^libvirt_exporter_scrape_success'
+# Repeat after the first scan completes.
+curl -fsS http://127.0.0.1:9000/metrics | grep '^libvirt_domain_rbd_'
+```
+
 ## 4. Verify Prometheus and switch dashboards
 
-For production, use the existing libvirt scrape job with the new binary
-and flags, or add a separate job during validation. If using the trial
-service remotely, update its listen address first, reload systemd and
-restart the service. Replace the target below with the matching address.
+On the Prometheus server, keep your existing libvirt scrape job if the
+address and port are unchanged. For a new job use the compute management
+address and production port. Restrict network access to trusted scrapers.
 
 ```yaml
 scrape_configs:
   - job_name: libvirt
     scrape_interval: 30s
     static_configs:
-      - targets: ['compute01.example.org:19000']
+      - targets: ['compute01.example.org:9000']
 ```
 
 Replace `libvirt` in these expressions with your actual job name. Compare

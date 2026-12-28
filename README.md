@@ -111,7 +111,10 @@ Ceph's default lookup. Set the pool list to match your deployment. An empty
 list permits all accessible pools. These flags select a single cluster.
 For [multiple Ceph clusters](docs/ceph-rbd.md#multiple-ceph-clusters),
 use `--collector.ceph-rbd --ceph.config.file=/etc/libvirt-exporter/clusters.yml`
-instead. Both modes accept libvirt RBD sources of the form `pool/image`.
+instead. At startup the exporter reads each cluster's `mon_host` with
+`ceph-conf` unless an explicit `monitors` list is supplied. Install
+`ceph-common` where the exporter runs. Both modes accept libvirt RBD
+sources of the form `pool/image`.
 Namespaced images, inactive domains and non-RBD disks are not queried.
 
 The first scrape starts a background scan. Later scrapes serve the last
