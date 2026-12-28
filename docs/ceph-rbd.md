@@ -55,7 +55,7 @@ sudo apt-get install --no-install-recommends ceph-common curl iproute2 util-linu
 ```
 
 Use a binary supporting `--check-config` and its matching `install.sh`
-from the same directory. If you have both, continue to step 2.
+from the same directory. If you have both, continue to **step 2**.
 
 #### A1. Build from source if you need a binary
 
@@ -183,7 +183,7 @@ the Ceph client ID are independent.
 ### 3. Copy the Ceph files and configure collection
 
 If the service account already has access to a working `clusters.yml`,
-its configs and keyrings, keep them and go to step 4.
+its configs and keyrings, keep them and go to **step 4**.
 
 Use a dedicated read-only Ceph client. The examples use pools
 `volumes` and `vms`. Replace both names with your actual pools.
@@ -227,7 +227,7 @@ sudo install -o root -g "$monitor_gid" -m 0640 "$src/primary.client.libvirt-expo
 ```
 
 The service user must be able to read both files.
-Create `/etc/libvirt-exporter/clusters.yml` using **A3c** or **A3d**, then go to step 4.
+Create `/etc/libvirt-exporter/clusters.yml` using **A3c** or **A3d**, then go to **step 4**.
 These examples replace the file. Save any existing configuration first.
 Use the client ID without the `client.` prefix. Ensure each config has
 `mon_host` or set `monitors` explicitly in its cluster entry.
@@ -281,7 +281,7 @@ YAML
 ### 4. Start the host service
 
 Choose **A4a** for a new unit, **A4b** to add Ceph to an existing unit,
-or **A4c** for manual installation. After your chosen procedure, go to step 5.
+or **A4c** for manual installation. After your chosen procedure, go to **step 5**.
 
 Run the check first. Continue only if it succeeds. The installer tests
 libvirt and runs `rbd info` on at most one eligible disk per cluster.
@@ -423,9 +423,9 @@ Run these commands on the compute host. Choose **one** installation method.
 | [Automatic](#b4a-automatic-installation) for a new container | Ceph-enabled image and `install.sh` on the compute | The script checks access, mounts the files, runs Docker and verifies startup. |
 | [Manual](#b4b-manual-installation) for a new or existing container | Ceph-enabled image only | You run the Docker commands with the UID/GID and mounts shown below. |
 
-**Both methods** follow steps 1–3 to get the image, identify the user and
-prepare the Ceph files. In step 4, run **only** the method you chose.
-Finish with step 5 to verify disk usage. Neither method requires Go or
+**Both methods** follow **steps 1–3** to get the image, identify the user and
+prepare the Ceph files. In **step 4**, run **only** the method you chose.
+Finish with **step 5** to verify disk usage. Neither method requires Go or
 Ceph packages on the host.
 
 ### 1. Select and check one image
@@ -454,7 +454,7 @@ sudo docker pull "$image"
 ```
 
 The image is now on the compute. Skip the build and continue with **B1c**.
-For automatic installation, you will get `install.sh` in step 4.
+For automatic installation, you will get `install.sh` in **step 4**.
 For manual installation, you need no script or source checkout.
 
 #### B1b. Build the Ceph image from source
@@ -578,7 +578,7 @@ the Ceph client ID are independent.
 ### 3. Copy the Ceph files and configure collection
 
 If replacing an exporter with working Ceph configuration, keep those files
-and skip to step 4. Check that the detected ID pair can still read them.
+and skip to **step 4**. Check that the detected ID pair can still read them.
 
 Use a dedicated read-only Ceph client. The examples use pools
 `volumes` and `vms`. Replace both names with your actual pools.
@@ -622,7 +622,7 @@ sudo install -o root -g "$monitor_gid" -m 0640 "$src/primary.client.libvirt-expo
 ```
 
 Docker mounts this directory read-only. Keep unrelated secrets outside it.
-Create `/etc/libvirt-exporter/clusters.yml` using **B3c** or **B3d**, then go to step 4.
+Create `/etc/libvirt-exporter/clusters.yml` using **B3c** or **B3d**, then go to **step 4**.
 These examples replace the file. Save any existing configuration first.
 Use the client ID without the `client.` prefix. Ensure each config has
 `mon_host` or set `monitors` explicitly in its cluster entry.
@@ -675,14 +675,14 @@ YAML
 
 ### 4. Start or replace the container
 
-Run **B4a or B4b**, never both. Keep the Bash session from steps 1–3 open.
+Run **B4a or B4b**, never both. Keep the Bash session from **steps 1–3** open.
 
 #### B4a. Automatic installation
 
 Use this method for a **new container**. Run `install.sh` on the compute
 host. It detects Kolla's UID/GID, checks libvirt and Ceph access, mounts
 the socket and configuration, and starts the container. You still need
-the GID in step 3 to set file permissions.
+the GID in **step 3** to set file permissions.
 
 **Get the script.** If you built the image from source, stay in the
 repository directory and skip this download.
@@ -701,7 +701,7 @@ cluster without starting a persistent container. Stop if the check fails.
 
 For TLS or authentication, add `--web-config /etc/libvirt-exporter/web.yml`
 to both script commands. The startup check then verifies only the listener.
-Use the configured credentials in step 5.
+Use the configured credentials in **step 5**.
 
 ```bash
 sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
@@ -724,13 +724,13 @@ The script uses `ss` and `curl` on the host. It sets the restart policy to
 #### B4b. Manual installation
 
 Use this method for a **new container or a replacement**. You do not need
-`install.sh`. The commands use `$image` from step 1, `$exporter_user` from
-step 2 and the Ceph files from step 3. Preserve existing web flags and
+`install.sh`. The commands use `$image` from **step 1**, `$exporter_user` from
+**step 2** and the Ceph files from **step 3**. Preserve existing web flags and
 mount the corresponding certificates if required.
 
 **Check access.** This temporary container checks libvirt and Ceph, then
 exits without opening port 9000. Stop if the check fails. If no eligible
-image was available, verify access with a running VM in step 5.
+image was available, verify access with a running VM in **step 5**.
 
 ```sh
 sudo docker run --rm --network host --read-only \
@@ -855,7 +855,7 @@ the unit, the installer stops before replacing the binary.
 
 ### 4. Verify the upgrade
 
-Use the address, port and metrics path from step 1 if they differ.
+Use the address, port and metrics path from **step 1** if they differ.
 Run on the compute. For authenticated HTTPS use the configured URL, CA
 and credentials. The first scrape starts an asynchronous RBD scan.
 
@@ -1426,7 +1426,7 @@ run `sudo ./install.sh --systemd` to finish the upgrade and start the
 service. To keep the existing binary instead, run
 `sudo systemctl start prometheus-libvirt-exporter`. Confirm the metrics
 on the service's configured port. For a new unit or when enabling Ceph
-for the first time, return to [systemd step 3](#3-copy-the-ceph-files-and-configure-collection).
+for the first time, return to [**systemd step 3**](#3-copy-the-ceph-files-and-configure-collection).
 
 **Recovery only.** Automatic binary rollback does not revert account
 changes. Use the original recovery directory from this compute, before
@@ -1503,7 +1503,7 @@ installed package revision, run
 
 ### Multiple Ceph clusters
 
-The one-cluster and two-cluster examples are included in step 3 of
+The one-cluster and two-cluster examples are included in **step 3** of
 each installation. Keep cluster names consistent across computes.
 #### How refresh intervals work
 
