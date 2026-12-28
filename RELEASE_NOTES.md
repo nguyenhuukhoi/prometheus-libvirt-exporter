@@ -59,6 +59,12 @@ Check refresh timestamps, errors and skipped images separately. Images
 without valid fast-diff are skipped. See the [Ceph RBD guide](docs/ceph-rbd.md)
 for permissions, verification and PromQL.
 
+For [multiple clusters](docs/ceph-rbd.md#multiple-ceph-clusters), use
+`--ceph.config.file` with a monitor list and credentials per backend.
+Disks are matched individually. Include `ceph_cluster` in dashboard
+grouping and alert on `libvirt_domain_rbd_routing_errors > 0`. The
+original single-cluster flags retain their existing metric labels.
+
 ## Web server and authentication
 
 The exporter now uses Prometheus exporter-toolkit bootstrap. Configure

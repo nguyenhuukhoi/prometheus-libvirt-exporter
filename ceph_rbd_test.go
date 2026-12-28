@@ -54,7 +54,7 @@ func gauges(t *testing.T, ms []prometheus.Metric) map[*prometheus.Desc]float64 {
 			t.Fatal(err)
 		}
 		values[m.Desc()] = v.GetGauge().GetValue()
-		if m.Desc() == rbdUsed {
+		if m.Desc() == defaultRBDMetrics.used {
 			labels := map[string]string{}
 			for _, l := range v.Label {
 				labels[l.GetName()] = l.GetValue()
@@ -86,7 +86,7 @@ func TestRBDScan(t *testing.T) {
 		}
 	}
 	v := gauges(t, r.scan("compute", []domainMeta{off, d}))
-	if calls != 2 || len(v) != 7 || v[rbdUsed] != 3787456512 || v[rbdProvisioned] != 21474836480 || v[rbdSnapshots] != 0 || v[rbdDisks] != 1 || v[rbdUpdated] == 0 || v[rbdSkipped]+v[rbdErrors] != 0 {
+	if calls != 2 || len(v) != 7 || v[defaultRBDMetrics.used] != 3787456512 || v[defaultRBDMetrics.provisioned] != 21474836480 || v[defaultRBDMetrics.snapshots] != 0 || v[defaultRBDMetrics.disks] != 1 || v[defaultRBDMetrics.updated] == 0 || v[defaultRBDMetrics.skipped]+v[defaultRBDMetrics.errors] != 0 {
 		t.Fatal(v)
 	}
 }
@@ -118,7 +118,7 @@ func TestRBDInvalidResponses(t *testing.T) {
 				return []byte(tc.du), nil
 			}
 			v := gauges(t, r.scan("compute", []domainMeta{d}))
-			if calls != tc.calls || len(v) != 4 || v[rbdSkipped] != tc.skip || v[rbdErrors] != 1-tc.skip {
+			if calls != tc.calls || len(v) != 4 || v[defaultRBDMetrics.skipped] != tc.skip || v[defaultRBDMetrics.errors] != 1-tc.skip {
 				t.Fatal(calls, v)
 			}
 		})
@@ -180,7 +180,7 @@ func TestRBDOptionalDescriptors(t *testing.T) {
 		}
 	}
 	exporter.rbd = r
-	if !reflect.DeepEqual(describe(), append(base, rbdDescriptors...)) {
+	if !reflect.DeepEqual(describe(), append(base, r.descriptors()...)) {
 		t.Fatal("existing metrics changed when RBD was enabled")
 	}
 	if err := prometheus.NewPedanticRegistry().Register(exporter); err != nil {
@@ -193,7 +193,7 @@ func TestRBDTimeout(t *testing.T) {
 	r.config.timeout = time.Millisecond
 	r.run = func(ctx context.Context, args ...string) ([]byte, error) { <-ctx.Done(); return nil, ctx.Err() }
 	v := gauges(t, r.scan("compute", []domainMeta{d}))
-	if v[rbdErrors] != 1 || len(v) != 4 {
+	if v[defaultRBDMetrics.errors] != 1 || len(v) != 4 {
 		t.Fatal(v)
 	}
 }

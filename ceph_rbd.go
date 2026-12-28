@@ -15,6 +15,8 @@ import (
 )
 
 type rbdConfig struct {
+	clustersFile               string
+	legacyFlags                bool
 	enabled                    bool
 	conf, user, keyring, pools string
 	interval, timeout          time.Duration
@@ -23,34 +25,50 @@ type rbdConfig struct {
 func registerRBDFlags(f *kingpin.Application) *rbdConfig {
 	c := new(rbdConfig)
 	f.Flag("collector.ceph-rbd", "Collect active RBD disk usage asynchronously using the rbd CLI.").BoolVar(&c.enabled)
-	f.Flag("ceph.conf", "Ceph configuration file.").Default("/etc/ceph/ceph.conf").StringVar(&c.conf)
-	f.Flag("ceph.user", "Ceph client ID without client. (required for RBD).").StringVar(&c.user)
-	f.Flag("ceph.keyring", "Client keyring path (default: Ceph configuration).").StringVar(&c.keyring)
-	f.Flag("ceph.pools", "Comma-separated RBD pool allowlist (default: all accessible pools on the configured cluster).").StringVar(&c.pools)
-	f.Flag("ceph.refresh-interval", "Minimum interval between RBD refresh starts.").Default("10m").DurationVar(&c.interval)
-	f.Flag("ceph.timeout", "Timeout per rbd command.").Default("20s").DurationVar(&c.timeout)
+	f.Flag("ceph.config.file", "Multi-cluster YAML file. Requires --collector.ceph-rbd.").StringVar(&c.clustersFile)
+	f.Flag("ceph.conf", "Ceph configuration file.").Default("/etc/ceph/ceph.conf").IsSetByUser(&c.legacyFlags).StringVar(&c.conf)
+	f.Flag("ceph.user", "Ceph client ID without client. (required for RBD).").IsSetByUser(&c.legacyFlags).StringVar(&c.user)
+	f.Flag("ceph.keyring", "Client keyring path (default: Ceph configuration).").IsSetByUser(&c.legacyFlags).StringVar(&c.keyring)
+	f.Flag("ceph.pools", "Comma-separated RBD pool allowlist (default: all accessible pools on the configured cluster).").IsSetByUser(&c.legacyFlags).StringVar(&c.pools)
+	f.Flag("ceph.refresh-interval", "Minimum interval between RBD refresh starts.").Default("10m").IsSetByUser(&c.legacyFlags).DurationVar(&c.interval)
+	f.Flag("ceph.timeout", "Timeout per rbd command.").Default("20s").IsSetByUser(&c.legacyFlags).DurationVar(&c.timeout)
 	return c
 }
 
 var rbdLabels = []string{"host", "domain", "instanceId", "instanceName", "projectId", "projectName", "target_device", "pool", "image"}
 
-func rbdDesc(name, help string, labels ...string) *prometheus.Desc {
-	return prometheus.NewDesc("libvirt_domain_rbd_"+name, help, labels, nil)
+type rbdMetricSet struct {
+	used, provisioned, snapshots, disks, errors, skipped, updated *prometheus.Desc
 }
 
-var (
-	rbdUsed        = rbdDesc("used_bytes", "RBD image usage including snapshots, before replication, in bytes.", rbdLabels...)
-	rbdProvisioned = rbdDesc("provisioned_bytes", "Logical RBD image size in bytes.", rbdLabels...)
-	rbdSnapshots   = rbdDesc("snapshot_count", "Number of RBD image snapshots.", rbdLabels...)
-	rbdDisks       = rbdDesc("collector_disks", "Active RBD disks discovered in the last scan.", "host")
-	rbdErrors      = rbdDesc("collector_errors", "Disks with query errors in the last scan.", "host")
-	rbdSkipped     = rbdDesc("collector_skipped", "Disks excluded or missing valid fast-diff in the last scan.", "host")
-	rbdUpdated     = rbdDesc("last_update_timestamp_seconds", "Unix time of the last completed RBD scan, including partial scans.", "host")
-	rbdDescriptors = []*prometheus.Desc{rbdUsed, rbdProvisioned, rbdSnapshots, rbdDisks, rbdErrors, rbdSkipped, rbdUpdated}
-	rbdPart        = regexp.MustCompile(`^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$`)
-)
+func newRBDMetrics(labels prometheus.Labels) *rbdMetricSet {
+	desc := func(name, help string, vars ...string) *prometheus.Desc {
+		return prometheus.NewDesc("libvirt_domain_rbd_"+name, help, vars, labels)
+	}
+	return &rbdMetricSet{
+		used:        desc("used_bytes", "RBD image usage including snapshots, before replication, in bytes.", rbdLabels...),
+		provisioned: desc("provisioned_bytes", "Logical RBD image size in bytes.", rbdLabels...),
+		snapshots:   desc("snapshot_count", "Number of RBD image snapshots.", rbdLabels...),
+		disks:       desc("collector_disks", "Active RBD disks discovered in the last scan.", "host"),
+		errors:      desc("collector_errors", "Disks with query errors in the last scan.", "host"),
+		skipped:     desc("collector_skipped", "Disks excluded or missing valid fast-diff in the last scan.", "host"),
+		updated:     desc("last_update_timestamp_seconds", "Unix time of the last completed RBD scan, including partial scans.", "host"),
+	}
+}
+
+var defaultRBDMetrics = newRBDMetrics(nil)
+
+func (r *rbdCollector) descriptors() []*prometheus.Desc {
+	m := r.desc
+	return []*prometheus.Desc{m.used, m.provisioned, m.snapshots, m.disks, m.errors, m.skipped, m.updated}
+}
+
+var rbdPart = regexp.MustCompile(`^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$`)
 
 type rbdCollector struct {
+	desc    *rbdMetricSet
+	monHost string
+	name    string
 	config  rbdConfig
 	pools   map[string]bool
 	run     func(context.Context, ...string) ([]byte, error)
@@ -64,7 +82,7 @@ func newRBDCollector(c rbdConfig) (*rbdCollector, error) {
 	if c.interval <= 0 || c.timeout <= 0 || c.user == "" || c.conf == "" {
 		return nil, fmt.Errorf("ceph.user, ceph.conf and positive refresh interval and timeout are required")
 	}
-	r := &rbdCollector{config: c, pools: make(map[string]bool)}
+	r := &rbdCollector{desc: defaultRBDMetrics, config: c, pools: make(map[string]bool)}
 	if c.pools != "" {
 		for _, p := range strings.Split(c.pools, ",") {
 			p = strings.TrimSpace(p)
@@ -80,9 +98,26 @@ func newRBDCollector(c rbdConfig) (*rbdCollector, error) {
 	return r, nil
 }
 
+// When a disk moves, disappears or becomes ambiguous, do not publish its
+// former cluster's samples while waiting for the next refresh.
+type attachment struct{ id, domain, target, image string }
+type diskMetric struct {
+	prometheus.Metric
+	attachment attachment
+}
+
 // Publish only completed scans. Concurrent scrapes reuse the same immutable
 // snapshot and never wait for the Ceph CLI or hold a libvirt connection for it.
 func (r *rbdCollector) collect(ch chan<- prometheus.Metric, host string, domains []domainMeta) {
+	var active map[attachment]bool
+	if r.name != "" {
+		active = make(map[attachment]bool, len(domains))
+		for _, d := range domains {
+			for _, disk := range d.libvirtSchema.Devices.Disks {
+				active[attachment{d.instanceId, d.domainName, disk.Target.Device, disk.Source.Name}] = true
+			}
+		}
+	}
 	r.mu.Lock()
 	cached := r.metrics
 	if !r.running && !time.Now().Before(r.next) {
@@ -98,12 +133,18 @@ func (r *rbdCollector) collect(ch chan<- prometheus.Metric, host string, domains
 	}
 	r.mu.Unlock()
 	for _, m := range cached {
+		if v, ok := m.(diskMetric); ok && !active[v.attachment] {
+			continue
+		}
 		ch <- m
 	}
 }
 
 func (r *rbdCollector) query(command, image string, out interface{}, extra ...string) error {
 	args := []string{"--conf", r.config.conf, "--id", r.config.user}
+	if r.monHost != "" {
+		args = append(args, "-m", r.monHost)
+	}
 	if r.config.keyring != "" {
 		args = append(args, "--keyring", r.config.keyring)
 	}
@@ -165,8 +206,13 @@ func (r *rbdCollector) usage(image string) (*rbdUsage, uint64, error) {
 
 func (r *rbdCollector) scan(host string, domains []domainMeta) []prometheus.Metric {
 	var metrics []prometheus.Metric
+	var key attachment
 	emit := func(desc *prometheus.Desc, value uint64, labels ...string) {
-		metrics = append(metrics, prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, float64(value), labels...))
+		m := prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, float64(value), labels...)
+		if r.name != "" && key.image != "" {
+			m = diskMetric{m, key}
+		}
+		metrics = append(metrics, m)
 	}
 	var disks, skipped, failures uint64
 	for _, d := range domains {
@@ -187,7 +233,7 @@ func (r *rbdCollector) scan(host string, domains []domainMeta) []prometheus.Metr
 			v, snapshots, err := r.usage(image)
 			if err != nil {
 				failures++
-				logger.Warn("RBD query failed", "image", image, "err", err)
+				logger.Warn("RBD query failed", "ceph_cluster", r.name, "image", image, "err", err)
 				continue
 			}
 			if v == nil {
@@ -195,14 +241,16 @@ func (r *rbdCollector) scan(host string, domains []domainMeta) []prometheus.Metr
 				continue
 			}
 			labels := []string{host, d.domainName, d.instanceId, d.instanceName, d.projectId, d.projectName, disk.Target.Device, parts[0], parts[1]}
-			emit(rbdUsed, *v.Used, labels...)
-			emit(rbdProvisioned, *v.Size, labels...)
-			emit(rbdSnapshots, snapshots, labels...)
+			key = attachment{d.instanceId, d.domainName, disk.Target.Device, image}
+			emit(r.desc.used, *v.Used, labels...)
+			emit(r.desc.provisioned, *v.Size, labels...)
+			emit(r.desc.snapshots, snapshots, labels...)
 		}
 	}
-	emit(rbdDisks, disks, host)
-	emit(rbdErrors, failures, host)
-	emit(rbdSkipped, skipped, host)
-	emit(rbdUpdated, uint64(time.Now().Unix()), host)
+	key = attachment{}
+	emit(r.desc.disks, disks, host)
+	emit(r.desc.errors, failures, host)
+	emit(r.desc.skipped, skipped, host)
+	emit(r.desc.updated, uint64(time.Now().Unix()), host)
 	return metrics
 }

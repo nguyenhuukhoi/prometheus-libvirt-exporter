@@ -49,8 +49,8 @@ Replace `volumes,vms` throughout this guide with the actual pools, for
 example `volumes,vms`. Only `pool/image` sources are supported.
 Pool and image names may contain ASCII letters, digits, dots, underscores
 and hyphens and may not begin with a hyphen. Namespace paths are skipped.
-Use a single Ceph cluster per exporter. The exporter does not select
-clusters by monitor address or libvirt secret.
+For several pools on one cluster, the existing CLI flags and labels
+remain unchanged. For separate clusters use the YAML configuration below.
 
 **Kolla containers have separate filesystems.** A working `rbd` inside
 `nova_compute` does not provide the CLI or credentials to a host service.
@@ -173,6 +173,77 @@ interval is measured between scan starts. Without scrapes there are no
 new scans. The timeout applies to each CLI call, so scanning many images
 can take longer than one timeout. Restarting clears the cache.
 
+### Multiple Ceph clusters
+
+Use this mode when one compute can attach images from different clusters,
+including disks on the same VM with identical pool and image names.
+Inspect each disk's `source` and its nested `host` elements.
+
+```xml
+<source protocol="rbd" name="volumes/volume-123">
+  <host name="192.0.2.11" port="6789"/>
+  <host name="192.0.2.12" port="6789"/>
+</source>
+```
+
+Create `/etc/libvirt-exporter/clusters.yml` with real monitor endpoints.
+Keep each cluster name consistent across computes. Give the exporter
+read-only access to each configuration and keyring. Use a dedicated
+Ceph client per cluster and mount these files read-only in containers.
+
+```yaml
+clusters:
+  - name: ceph-ssd
+    monitors: ["192.0.2.11:6789", "192.0.2.12:6789"]
+    conf: /etc/ceph/ssd.conf
+    user: metrics
+    keyring: /etc/ceph/ssd.client.metrics.keyring
+    pools: [volumes, vms]
+    refresh_interval: 10m
+    timeout: 20s
+  - name: ceph-hdd
+    monitors: ["198.51.100.11:6789", "198.51.100.12:6789"]
+    conf: /etc/ceph/hdd.conf
+    user: metrics
+    keyring: /etc/ceph/hdd.client.metrics.keyring
+    pools: [volumes, vms]
+    refresh_interval: 15m
+```
+
+Replace the single-cluster `--ceph.*` flags in the service command.
+Combining those flags with the YAML file fails at startup. Restart the
+exporter after editing this file. A trial listener can run separately.
+
+```sh
+./prometheus-libvirt-exporter --web.listen-address=127.0.0.1:19000 \
+  --collector.ceph-rbd --ceph.config.file=/etc/libvirt-exporter/clusters.yml
+```
+
+Every monitor on a disk must match the same configured cluster. A subset
+of that cluster's endpoints is sufficient. Use exact host and port pairs,
+including brackets for IPv6, such as `[2001:db8::1]:6789`. Hostnames
+are case insensitive. DNS aliases and IP addresses are distinct.
+The collector passes the selected monitor list to `rbd -m` and uses
+the selected configuration and keyring for both commands.
+
+- Duplicate names or monitor endpoints prevent startup. Configure only
+  local backends per compute when independent networks reuse addresses.
+- Missing, unknown or mixed monitors skip the disk before any CLI call.
+  Alert on `libvirt_domain_rbd_routing_errors > 0`. Check the XML against
+  the YAML whenever a monitor is added or replaced.
+- Each cluster has its own cache, refresh interval (default 10m) and
+  command timeout (default 20s). Omitted or empty pools allow all
+  accessible pools. A slow cluster can finish after the other clusters.
+- A disk that disappears or moves to another cluster stops contributing
+  its previous samples on the next scrape. New usage appears when the
+  destination cluster finishes its next applicable scan.
+
+Expect a new `ceph_cluster` label on usage and scan metrics. Check
+`libvirt_domain_rbd_collector_disks` and the last update timestamp for
+each expected cluster. Verify a sample per cluster with the matching
+keyring. To roll back to single-cluster flags, first confirm that every
+selected disk belongs to that one cluster.
+
 ## 4. Verify Prometheus and switch dashboards
 
 For production, use the existing libvirt scrape job with the new binary
@@ -202,14 +273,15 @@ lists all seven gauges and their labels.
 
 ### Used GiB per pool, counting shared images once
 
-Scope the query to one cluster. The timestamp filter below drops hosts
-whose last scan is older than 25 minutes with the default 10-minute interval.
+The query keeps clusters separate and also works with the original
+single-cluster labels. Adjust the 25-minute freshness limit for your
+longest refresh interval and scan duration.
 
 ```promql
-sum by (pool) (
-  max by (pool, image) (
+sum by (ceph_cluster, pool) (
+  max by (ceph_cluster, pool, image) (
     libvirt_domain_rbd_used_bytes{job="libvirt"}
-    and on (job, instance)
+    and on (job, instance, ceph_cluster)
     (time() - libvirt_domain_rbd_last_update_timestamp_seconds{job="libvirt"} < 1500)
   )
 ) / 1024^3

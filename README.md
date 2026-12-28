@@ -108,12 +108,14 @@ inside a separate Nova container is not automatically available to the exporter.
 
 Use the client ID without the `client.` prefix. Omit `--ceph.keyring` for
 Ceph's default lookup. Set the pool list to match your deployment. An empty
-list permits all accessible pools. Use this collector with one Ceph cluster
-per exporter and unambiguous libvirt RBD sources of the form `pool/image`.
+list permits all accessible pools. These flags select a single cluster.
+For [multiple Ceph clusters](docs/ceph-rbd.md#multiple-ceph-clusters),
+use `--collector.ceph-rbd --ceph.config.file=/etc/libvirt-exporter/clusters.yml`
+instead. Both modes accept libvirt RBD sources of the form `pool/image`.
 Namespaced images, inactive domains and non-RBD disks are not queried.
 
 The first scrape starts a background scan. Later scrapes serve the last
-completed scan and trigger a new one when due. Only one scan runs at a time.
+completed scan and trigger a new one when due. Each cluster runs at most one scan at a time.
 Each command has its own timeout. Disks without valid fast-diff are skipped
 to avoid expensive object scans. Failed or skipped disks have no usage
 samples in the new scan. Monitor both error counts and the timestamp.
@@ -127,17 +129,19 @@ Metric | Meaning
 `libvirt_domain_rbd_collector_skipped` | Disks skipped by filters or fast-diff checks
 `libvirt_domain_rbd_collector_errors` | Disks with failed queries
 `libvirt_domain_rbd_last_update_timestamp_seconds` | Completion time of the latest scan, including partial scans
+`libvirt_domain_rbd_routing_errors` | Disks with missing, unknown or conflicting monitors on this host in the current scrape (YAML mode only)
 
 The three disk gauges use `host`, `domain`, `instanceId`, `instanceName`,
 `projectId`, `projectName`, `target_device`, `pool` and `image`. The other
-gauges use only `host`. When moving from a node_exporter textfile collector,
+gauges use `host`. YAML mode adds `ceph_cluster` to every RBD series except
+the host-level routing error count. When moving from a node_exporter textfile collector,
 verify the new series first, then switch dashboard and alert job selectors
 to the libvirt exporter and retire the old collector. To count a shared
-image once per cluster, select one job and group by pool and image.
+image once per cluster, select one job and group by cluster, pool and image.
 
 ```promql
-sum by (pool) (
-  max by (pool, image) (libvirt_domain_rbd_used_bytes{job="libvirt"})
+sum by (ceph_cluster, pool) (
+  max by (ceph_cluster, pool, image) (libvirt_domain_rbd_used_bytes{job="libvirt"})
 )
 ```
 

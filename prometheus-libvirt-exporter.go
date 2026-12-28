@@ -200,7 +200,7 @@ type domainMeta struct {
 type LibvirtExporter struct {
 	uri    string
 	driver libvirt.ConnectURI
-	rbd    *rbdCollector
+	rbd    rbdSource
 }
 
 // NewLibvirtExporter creates a new Prometheus exporter for libvirt.
@@ -303,7 +303,7 @@ func (e *LibvirtExporter) Describe(ch chan<- *prometheus.Desc) {
 	ch <- libvirtDomainVcpuWaitDesc
 	ch <- libvirtDomainVcpuDelayDesc
 	if e.rbd != nil {
-		for _, desc := range rbdDescriptors {
+		for _, desc := range e.rbd.descriptors() {
 			ch <- desc
 		}
 	}
@@ -331,7 +331,7 @@ func main() {
 				return nil, err
 			}
 			if rbd.enabled {
-				exporter.rbd, err = newRBDCollector(*rbd)
+				exporter.rbd, err = newRBDSource(*rbd)
 				if err != nil {
 					return nil, fmt.Errorf("invalid Ceph RBD configuration: %w", err)
 				}
