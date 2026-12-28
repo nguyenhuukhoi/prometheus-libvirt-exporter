@@ -8,35 +8,55 @@
 > `libvirt_domain_stat_memory_disk_caches_bytes` metric, plus optional
 > [Ceph RBD usage monitoring](docs/ceph-rbd.md).
 
-prometheus-libvirt-exporter for host and vm metrics exposed for prometheus, written in Go with pluggable metric collectors.
-By default, this exporter listens on TCP port 9000,Path '/metrics',to expose metrics.vm's tags contain userId,userName,ProjectId,ProjectName.
+The exporter serves Prometheus metrics at `/metrics` on port 9000. It uses
+the read-only libvirt socket by default. Restrict network access to your
+monitoring system because labels include tenant names and identifiers.
 
-# Building and running
+## Build and run
 
-## Requirements
-1. Gorelease: `go install github.com/goreleaser/goreleaser`
+Use Go 1.26 or 1.27 on Linux. All dependencies are vendored.
 
-2. Taskfile: `go install github.com/go-task/task/v3/cmd/task@latest`
+```sh
+go test -mod=vendor -race ./...
+go build -mod=vendor -trimpath -o prometheus-libvirt-exporter .
+./prometheus-libvirt-exporter --web.listen-address=127.0.0.1:9000
+```
 
-## use go dep(depressed)
-1. install go dep
+For snapshot packages, use GoReleaser v2 with
+`goreleaser release --snapshot --clean` or `task build`. This builds Linux
+amd64 and arm64 archives, DEB, RPM and APK packages. Run `task docker`
+to build both images separately. The executable and packaged systemd
+service now default to port 9000. If upgrading a package that listened
+on 9180, preserve the old port with an ExecStart override or migrate the
+Prometheus target first. Check `systemctl cat prometheus-libvirt-exporter`
+for an older unit in /etc that may shadow the unit in /usr/lib.
 
-2. cp $GOPATH/bin/dep /usr/bin/
+The systemd service uses an unprivileged identity. On Kolla, provision
+a static user named `libvirt-exporter` with a UID known to nova_libvirt
+and authorize only read-only monitoring (`org.libvirt.unix.monitor` for
+Polkit). Verify that the action exists on the host and that the same
+numeric UID is safe to use on both sides. A socket with mode 0777 can
+still require authentication. Use a systemd drop-in with `DynamicUser=no`
+for a static account. Do not grant manage privileges or Docker access.
 
-3. dep ensure
+## Scrape health
 
-4. go build -mod=vendor .
+| Metric | Interpretation |
+|---|---|
+| `libvirt_exporter_build_info` | Version, source revision and Go toolchain |
+| `libvirt_exporter_scrape_duration_seconds` | Wall time for libvirt collection |
+| `libvirt_exporter_scrape_success` | 1 on success, 0 on a failed or partial scrape |
+| `libvirt_exporter_scrape_errors` | Failed operations in this scrape, excluding recovered batch failures |
 
-5. ./prometheus-libvirt-exporter
-
-## Building
-1. Run `task build`
-
-2. Afterwards all packages, binaries and archives are available in the `dist/` folder
-
-## To see all available configuration flags:
-
-./prometheus-libvirt-exporter -h
+The exporter reads the hostname once and requests vCPU, network and disk
+statistics in one batch. It joins records by UUID and device target, with
+individual RPCs as fallback. Missing or unsupported counters are omitted.
+Guest balloon statistics and domain info still use individual RPCs.
+Compare `libvirt_domains_number` with the number of state samples to
+identify domains lost during collection. Check RBD health separately.
+The libvirt socket has a 30 second deadline after dialing. The HTTP write
+timeout is 45 seconds. Keep the Prometheus scrape timeout below the scrape
+interval. The paused state description no longer assumes a user request.
 
 ## Guest swap rates
 
@@ -59,8 +79,8 @@ client permissions, systemd, PromQL, migration and troubleshooting.
 
 Build the whole Go package. Existing libvirt metrics are enabled as before.
 RBD collection is off by default and requires no guest agent. When enabled,
-the exporter needs the `rbd` CLI in its own PATH (the bundled Alpine image
-does not include it), a Ceph configuration and a readable client keyring.
+the exporter needs the `rbd` CLI in its own PATH, a Ceph configuration
+and a readable client keyring. Use the Docker target `ceph` for CLI support.
 Use a dedicated client with read access to the intended pools. A keyring
 inside a separate Nova container is not automatically available to the exporter.
 

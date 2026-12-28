@@ -1,13 +1,18 @@
 [Unit]
-Description=Prometheus-libvirt-exporter service (host and vm metrics exposed for prometheus, written in Go with pluggable metric collectors)
-Requires=network-online.target
+Description=Prometheus libvirt exporter
+Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStart=/usr/bin/prometheus-libvirt-exporter -web.listen-address ":9180"
-ExecReload=/bin/kill -HUP $MAINPID
+DynamicUser=yes
+User=libvirt-exporter
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ExecStart=/usr/bin/prometheus-libvirt-exporter --web.listen-address=:9000
 Restart=on-failure
-KillSignal=SIGINT
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target

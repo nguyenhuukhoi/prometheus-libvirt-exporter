@@ -56,7 +56,24 @@ clusters by monitor address or libvirt secret.
 `nova_compute` does not provide the CLI or credentials to a host service.
 For a containerized exporter, supply a compatible image with the CLI,
 mount the libvirt socket at the configured path, and mount the Ceph
-configuration and keyring read-only. The bundled Alpine image lacks the CLI.
+configuration and keyring read-only. Build the Debian-based Ceph target
+from the repository root. The default scratch target only supports libvirt.
+
+```sh
+docker build -f docker/Dockerfile --target ceph -t libvirt-exporter:ceph .
+docker run --rm --network none --entrypoint rbd libvirt-exporter:ceph --version
+docker run --rm --network host --read-only --cap-drop ALL \
+  --user "$(id -u libvirt-exporter):$(id -g libvirt-exporter)" \
+  -v /run/libvirt/libvirt-sock-ro:/run/libvirt/libvirt-sock-ro:ro \
+  -v /etc/ceph/ceph.conf:/etc/ceph/ceph.conf:ro \
+  -v /etc/ceph/ceph.client.metrics.keyring:/etc/ceph/ceph.client.metrics.keyring:ro \
+  libvirt-exporter:ceph --web.listen-address=127.0.0.1:19000 \
+  --libvirt.uri=/run/libvirt/libvirt-sock-ro \
+  --collector.ceph-rbd --ceph.user=metrics --ceph.pools=volumes,vms
+```
+
+Run the container after preparing the client below. Stop the trial
+container before binding the same port with the systemd example.
 
 ## 2. Prepare read-only Ceph access
 

@@ -1,14 +1,14 @@
-version: "3"
-
-env:
-   EXPORTER_VERSION:
-     sh: cat VERSION
-
+version: '3'
 tasks:
   build:
-    desc: Build project
-    env:
-      EXPORTER_VERSION:
-        sh: cat VERSION
+    desc: Build local snapshots with GoReleaser v2
     cmds:
-      - goreleaser release --rm-dist --snapshot
+      - goreleaser release --snapshot --clean
+  test:
+    cmds:
+      - go vet -mod=vendor ./...
+      - go test -mod=vendor -race -cover ./...
+  docker:
+    cmds:
+      - docker build -f docker/Dockerfile -t prometheus-libvirt-exporter:local .
+      - docker build -f docker/Dockerfile --target ceph -t prometheus-libvirt-exporter:local-ceph .

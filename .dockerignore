@@ -1,0 +1,7 @@
+*
+!go.mod
+!go.sum
+!VERSION
+!*.go
+!vendor/
+!libvirt_schema/

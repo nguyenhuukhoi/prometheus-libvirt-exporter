@@ -1,0 +1,42 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        go: ['1.26.x', '1.27.x']
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ matrix.go }}
+      - run: go mod verify
+      - run: go vet -mod=vendor ./...
+      - run: go test -mod=vendor -race -cover ./...
+      - run: go build -trimpath -mod=vendor .
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.x'
+      - run: |
+          go mod tidy -diff
+          go mod vendor
+          test -z "$(git status --porcelain -- vendor)"
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: v2.20.7
+          args: release --clean --snapshot
+      - run: |
+          docker build -f docker/Dockerfile --build-arg REVISION="$GITHUB_SHA" -t exporter:test .
+          docker run --rm exporter:test --help
+          docker build -f docker/Dockerfile --target ceph --build-arg REVISION="$GITHUB_SHA" -t exporter:ceph .
+          docker run --rm --entrypoint rbd exporter:ceph --version
