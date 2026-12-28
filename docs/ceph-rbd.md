@@ -395,8 +395,10 @@ sudo docker logs --tail 20 prometheus-libvirt-exporter
 
 ## Verify collection
 
-On the compute, check the chosen installation on port 9000. Adapt curl
-for authenticated HTTPS when enabled. A successful first scrape triggers
+These local checks use loopback because both installation examples
+listen on all interfaces (`:9000`). If you bind only to the compute's
+management IP, use that IP instead. Adapt curl for authenticated HTTPS
+when enabled. A successful first scrape triggers
 the background scan. Repeat the metrics request after the scan completes.
 
 ```sh
@@ -450,6 +452,17 @@ scan without fast-diff can be expensive. Compare `used_size` with
 On the Prometheus server, keep your existing libvirt scrape job if the
 address and port are unchanged. For a new job use the compute management
 address and production port. Restrict network access to trusted scrapers.
+
+From the Prometheus server, replace `compute01.example.org` with the
+compute's management IP or DNS name and verify the network path.
+For HTTPS, use the [TLS and authentication settings](web-config.md).
+
+```sh
+curl -fsS http://compute01.example.org:9000/metrics | grep '^libvirt_exporter_scrape_success 1$'
+```
+
+A target of `127.0.0.1:9000` would point to the scraper's own network
+namespace. Use the same reachable address in the scrape job.
 
 ```yaml
 scrape_configs:

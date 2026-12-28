@@ -41,8 +41,14 @@ prints the version and revision, then exits. The second starts the exporter.
 
 ```sh
 ./prometheus-libvirt-exporter --version
-./prometheus-libvirt-exporter --web.listen-address=127.0.0.1:9000
+./prometheus-libvirt-exporter --web.listen-address=:9000
 ```
+
+`:9000` listens on all interfaces. Restrict TCP port 9000 to trusted
+scrapers, or bind to the compute's management IP only. In Prometheus,
+use the compute's reachable IP or DNS name, for example
+`compute01.example.org:9000`. Binding to `127.0.0.1:9000` allows only
+local connections. See [remote scrape verification](docs/ceph-rbd.md#prometheus-and-dashboards).
 
 For snapshot packages, use GoReleaser v2 with
 `goreleaser release --snapshot --clean` or `task build`. This builds Linux

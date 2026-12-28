@@ -68,9 +68,12 @@ systemd or container command. Preserve the binary path, socket, port,
 telemetry path and collector flags. Coordinate the Prometheus changes
 below with the service restart or container replacement.
 
-On the compute, adapt the hostname and CA path. Expect 401 first and
-200 with metrics after entering the password. Do not disable certificate
-verification.
+On the compute, adapt the hostname and CA path. These local checks use
+`--resolve` to connect over loopback while verifying the certificate's
+DNS name. For a management-IP-only listener, substitute that IP for
+`127.0.0.1`. From the Prometheus server, omit `--resolve` and use the
+compute's reachable DNS name. Expect 401 first and 200 with metrics
+after entering the password.
 
 ```sh
 curl --cacert ca.crt --resolve compute01.example.org:9000:127.0.0.1 \
