@@ -45,9 +45,20 @@ binary, service settings or container image for rollback. Reuse an existing
 
 ```sh
 sudo ss -ltnp 'sport = :9000'
-sudo test -S /run/libvirt/libvirt-sock-ro
-id libvirt-exporter || sudo useradd --system --user-group --no-create-home \
+if sudo test -S /run/libvirt/libvirt-sock-ro; then
+  echo "OK: found the libvirt read-only socket"
+else
+  echo "ERROR: could not verify /run/libvirt/libvirt-sock-ro as a Unix socket" >&2
+fi
+```
+
+Continue only if the socket check prints OK. This checks the file type
+only. Verify the exporter's access later with `libvirt_exporter_scrape_success`.
+
+```sh
+id libvirt-exporter >/dev/null 2>&1 || sudo useradd --system --user-group --no-create-home \
   --shell /usr/sbin/nologin libvirt-exporter
+id libvirt-exporter
 sudo install -d -o root -g libvirt-exporter -m 0750 \
   /etc/libvirt-exporter /etc/libvirt-exporter/ceph
 ```
