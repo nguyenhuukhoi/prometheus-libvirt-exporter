@@ -69,61 +69,72 @@ for a static account. Do not grant manage privileges or Docker access.
 
 ### Check access and install on a Linux compute
 
-After building, test with the actual service account. Run from the
-checkout, even if it lives under /root. The script stages the binary
-temporarily under /opt and removes the copy on exit.
+On the compute, choose **one** way to run the exporter. The script
+looks for a running `nova_libvirt` with Docker, then Podman, and assumes
+native libvirt if neither is found. Restrict TCP port 9000 to trusted
+scrapers before installing. Both modes listen on all interfaces.
+
+| Libvirt | Exporter | How the installer selects a user |
+| --- | --- | --- |
+| Native | `--systemd` | Uses the local `libvirt-exporter` account or creates it on first install |
+| Native | `--docker` | Uses the local account's numeric UID and primary GID, creating the account on first install if needed |
+| Kolla | `--systemd` | Reads both IDs from `prometheus` inside `nova_libvirt` and creates a matching account and group if free |
+| Kolla | `--docker` | Passes both IDs directly to Docker without creating a host user |
+
+**Systemd** requires the built binary in the current directory or
+`--binary PATH`. The check stages a temporary copy under /opt so the
+service user can run it even if the checkout is under /root.
 
 ```sh
-sudo bash install.sh --check-only
-sudo bash install.sh --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
+# Install the binary and start the service on the compute.
+sudo ./install.sh --systemd
 ```
 
-Use the second command for Ceph. Add `--web-config /etc/libvirt-exporter/web.yml`
-when using authentication or TLS. The script looks for a running
-`nova_libvirt` via Docker and Podman, then assumes native libvirt.
-Set `--runtime docker --container NAME`, `--runtime podman` or
-`--runtime host` explicitly if discovery is ambiguous. Use `--socket PATH`
-for a custom read-only socket ending in `-sock-ro`. Container UID/GID lookup
-is advisory, especially with user namespace remapping. The connection
-test runs as `libvirt-exporter` or the account specified by `--user`.
-See [Kolla identity checks](docs/ceph-rbd.md#on-the-compute-host) for missing accounts.
-
-**Docker exporter on Kolla**. The following command reads the UID and
-primary GID of `prometheus` inside `nova_libvirt`. It needs no host
-exporter account or local exporter binary. Use the same pair for the
-check and deployment. Verify the IDs are safe for any bind-mounted files
-and that both containers use the same ID mapping.
+**Docker** requires a local image. Use `task docker` to build the default
+tags `prometheus-libvirt-exporter:local` and `:local-ceph`, or pull an
+image first and pass `--image REPOSITORY:TAG`. The image must support
+`--check-config`. No host exporter binary is needed.
 
 ```sh
-exporter_user=$(sudo bash install.sh --print-container-user --runtime docker) || exit 1
-echo "$exporter_user"
-sudo docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --user "${exporter_user:?missing UID and GID}" \
-  --mount type=bind,src=/run/libvirt/libvirt-sock-ro,dst=/run/libvirt/libvirt-sock-ro,readonly \
-  "${image:?set image to the exporter image}" --check-config --libvirt.uri=/run/libvirt/libvirt-sock-ro
+# Start one container with host networking and the read-only socket.
+sudo ./install.sh --docker
 ```
 
-For Ceph mounts and the full launch command see the
-[Docker guide](docs/ceph-rbd.md#run-the-container-on-the-compute).
-
-For a **new** host installation only, restrict port 9000 to trusted
-scrapers first. Omit `--check-only` to install with the same options.
+**Check without installing** by adding `--check-only` to either command.
+This uses the actual binary or a temporary container and never opens
+port 9000. A host account must already exist when the selected mode
+uses one. Every install also runs this check automatically.
 
 ```sh
-sudo bash install.sh
+# Choose the command matching your deployment. Omit --ceph-config for libvirt alone.
+sudo ./install.sh --systemd --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
+sudo ./install.sh --docker --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
 ```
 
-This installs a systemd service on the compute, even when libvirt runs
-in a container. Native installs can create a system account. Kolla
-requires an existing account or explicit approval to create one. After
-checking the detected IDs, run `sudo bash install.sh --use-kolla-ids` to
-use both values for a new host account and group. Alternatively pass
-`--uid NUMBER --gid NUMBER` together. Creation stops if either ID is
-taken. Existing accounts keep their IDs and authorization rules.
-New groups and accounts remain if a later step fails. Existing installations require
-manual upgrades. The installer checks the listener and plain HTTP
-scrape before enabling the service. With a web config, verify authenticated
-metrics separately. See [web configuration](docs/web-config.md).
+Remove only `--check-only` to install with Ceph. The host needs
+`ceph-common` for systemd. Docker selects the Ceph image by default when
+`--ceph-config` is present. See the [Ceph guide](docs/ceph-rbd.md)
+for keyring permissions, registry images and manual deployment.
+
+- Use `--runtime host|docker|podman` to specify where **libvirt** runs.
+  For example, `--docker --runtime podman` runs the exporter with Docker
+  and queries a Kolla daemon in Podman. Override `--container nova_libvirt`
+  or `--socket /run/libvirt/libvirt-sock-ro` for different names.
+- Check [Kolla ID ownership](docs/ceph-rbd.md#on-the-compute-host) before
+  installing. Both IDs must be recognized by libvirt. For remapped
+  namespaces verify the mapping yourself. Use `--uid N --gid N` together
+  for an explicit pair. Docker passes that pair directly. Use `--user NAME`
+  to select a host account when required. Existing IDs and Polkit rules
+  are never changed. New accounts or groups remain after a failed check.
+- Add `--web-config /etc/libvirt-exporter/web.yml` for [TLS or authentication](docs/web-config.md).
+  Docker mounts the dedicated /etc/libvirt-exporter tree read-only when
+  either config flag is present. Keep all referenced files there and
+  exclude unrelated secrets.
+- Use the installer for first installs. Upgrade existing deployments
+  manually. After startup the script checks the listener and plain HTTP
+  scrape before enabling boot startup or Docker restart. With a web
+  config, verify authenticated metrics separately. Failed startup leaves
+  files or a stopped container for inspection.
 
 To check an installed binary directly, use the same flags as the service.
 

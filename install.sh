@@ -3,6 +3,8 @@
 set -euo pipefail
 die() { echo "ERROR: $*" >&2; exit 1; }
 name=prometheus-libvirt-exporter
+mode=
+image=
 binary=./$name
 account=libvirt-exporter
 runtime=auto
@@ -10,8 +12,6 @@ container=nova_libvirt
 check=no
 uid_hint=
 gid_hint=
-print_user=no
-use_kolla=no
 socket=
 ceph=
 web=
@@ -19,23 +19,26 @@ while (($#)); do
     case "$1" in
         --help|-h)
             cat <<EOF
-sudo bash install.sh [--check-only] [--binary PATH] [--user NAME]
-    [--use-kolla-ids | --uid NEW_UID --gid NEW_GID]
+sudo bash install.sh (--systemd | --docker) [--check-only]
+    [--binary PATH | --image LOCAL_IMAGE] [--user NAME]
+    [--uid UID --gid GID]
     [--runtime auto|host|docker|podman] [--container NAME] [--socket PATH]
     [--ceph-config PATH] [--web-config PATH]
-sudo bash install.sh --print-container-user [--runtime docker|podman] [--container NAME]
-    Print the Kolla prometheus UID:GID and exit without installing.
-Default: install a new host systemd service listening on :9000.
-Restrict network access first. --check-only uses an existing account.
+--systemd installs a host binary. --docker runs a local Docker image
+($name:local or $name:local-ceph). Both detect native or Kolla libvirt.
+--runtime selects where libvirt runs. --check-only also works with --ceph-config.
+Restrict :9000 first. --check-only never creates host accounts or services.
 EOF
             exit 0 ;;
         --check-only) check=yes; shift; continue ;;
-        --print-container-user) print_user=yes; shift; continue ;;
-        --use-kolla-ids) use_kolla=yes; shift; continue ;;
+        --systemd|--docker)
+            [[ -z $mode ]] || die "Choose one deployment mode"
+            mode=${1#--}; shift; continue ;;
     esac
     [[ -n ${2:-} ]] || die "Missing value for $1"
     case "$1" in
         --binary) binary=$2 ;;
+        --image) image=$2 ;;
         --user) account=$2 ;;
         --uid) uid_hint=$2 ;;
         --gid) gid_hint=$2 ;;
@@ -49,11 +52,17 @@ EOF
     shift 2
 done
 (( EUID == 0 )) || die "Run with sudo"
+[[ -n $mode ]] || die "Choose --systemd or --docker"
+if [[ $mode == docker ]]; then
+    [[ $binary == "./$name" ]] || die "--binary is for systemd"
+    [[ -z $image || $image != -* ]] || die "Invalid image name"
+else
+    [[ -z $image ]] || die "--image requires --docker"
+fi
 [[ $account =~ ^[a-z_][a-z0-9_-]*$ ]] || die "Invalid account"
 [[ $container =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || die "Invalid container"
 valid_id() { [[ $1 =~ ^[1-9][0-9]{0,9}$ ]] && (( $1 < 4294967295 )); }
 if [[ -n $uid_hint || -n $gid_hint ]]; then
-    [[ $use_kolla == no ]] || die "Choose automatic or explicit IDs"
     valid_id "$uid_hint" && valid_id "$gid_hint" || die "Provide both --uid and --gid with non-root IDs"
 fi
 for path in "$ceph" "$web" "$socket"; do
@@ -73,27 +82,15 @@ for rt in "${runtimes[@]}"; do
     fi
 done
 [[ $runtime == auto || $runtime == "$daemon" ]] || die "Cannot find running $container in $runtime"
-if [[ $daemon != host ]]; then
-    monitor_uid=$("$daemon" exec "$container" id -u prometheus 2>/dev/null) || monitor_uid=
-    monitor_gid=$("$daemon" exec "$container" id -g prometheus 2>/dev/null) || monitor_gid=
-    if valid_id "$monitor_uid" && valid_id "$monitor_gid"; then
-        if [[ $print_user == yes ]]; then
-            printf '%s:%s\n' "$monitor_uid" "$monitor_gid"
-            exit 0
-        fi
-        echo "$container prometheus UID:GID $monitor_uid:$monitor_gid"
-        if owner=$(getent passwd "$monitor_uid"); then echo "Host UID $monitor_uid belongs to ${owner%%:*}"; fi
-        if group=$(getent group "$monitor_gid"); then echo "Host GID $monitor_gid belongs to ${group%%:*}"; fi
-        if [[ $use_kolla == yes ]]; then
-            uid_hint=$monitor_uid
-            gid_hint=$monitor_gid
-        fi
-    fi
+if [[ $daemon != host && -z $uid_hint ]]; then
+    uid_hint=$("$daemon" exec "$container" id -u prometheus) || die "Cannot find prometheus UID in $container"
+    gid_hint=$("$daemon" exec "$container" id -g prometheus) || die "Cannot find prometheus GID in $container"
+    valid_id "$uid_hint" && valid_id "$gid_hint" || die "Invalid prometheus UID or GID in $container"
+    echo "$container prometheus UID:GID $uid_hint:$gid_hint"
+    if owner=$(getent passwd "$uid_hint"); then echo "Host UID $uid_hint belongs to ${owner%%:*}"; fi
+    if group=$(getent group "$gid_hint"); then echo "Host GID $gid_hint belongs to ${group%%:*}"; fi
 fi
-if [[ $print_user == yes || ( $use_kolla == yes && -z $uid_hint ) ]]; then
-    die "Cannot discover non-root prometheus UID and GID in a running $container"
-fi
-[[ -f $binary ]] || die "Build $binary first"
+if [[ $mode != docker && ! -f $binary ]]; then die "Build $binary first"; fi
 if [[ -z $socket ]]; then
     for path in /run/libvirt/{libvirt,virtqemud}-sock-ro /var/run/libvirt/libvirt-sock-ro; do
         if [[ -S $path ]]; then socket=$path; break; fi
@@ -103,47 +100,105 @@ fi
 echo "Libvirt detected: $daemon, socket $socket"
 unit=/etc/systemd/system/$name.service
 dest=/opt/$name/$name
-if [[ $check == no ]]; then
+args=(--web.listen-address=:9000 "--libvirt.uri=$socket")
+if [[ -n $ceph ]]; then args+=(--collector.ceph-rbd "--ceph.config.file=$ceph"); fi
+if [[ -n $web ]]; then args+=("--web.config.file=$web"); fi
+if [[ $mode == docker ]]; then
+    if [[ -z $image ]]; then
+        image=$name:local
+        if [[ -n $ceph ]]; then image+=-ceph; fi
+    fi
+    # Pin the local image so the checked and deployed bytes are identical.
+    image_id=$(docker image inspect --format '{{.Id}}' "$image") || die "Build or pull $image first"
+    [[ $image_id == sha256:* ]] || die "Cannot resolve local image $image"
+    mounts=(--mount "type=bind,src=$socket,dst=$socket,readonly")
+    if [[ -n $ceph || -n $web ]]; then
+        for path in "$ceph" "$web"; do
+            [[ -n $path ]] || continue
+            [[ -f $path && $(realpath "$path") == /etc/libvirt-exporter/* ]] ||
+                die "Docker config files must exist under /etc/libvirt-exporter"
+            [[ $path == /etc/libvirt-exporter/* && $path != */../* ]] || die "Invalid container path"
+        done
+        mounts+=(--mount type=bind,src=/etc/libvirt-exporter,dst=/etc/libvirt-exporter,readonly)
+    fi
+    if [[ $check == no ]] && docker container inspect "$name" >/dev/null 2>&1; then
+        die "Container $name already exists. Use --check-only and upgrade manually."
+    fi
+elif [[ $check == no ]]; then
     [[ ! -e $unit && ! -L $unit && ! -e $dest && ! -L $dest ]] || die "Existing installation. Use --check-only and upgrade manually."
     state=$(systemctl show "$name.service" -p LoadState --value) || die "Cannot query systemd"
     [[ $state == not-found ]] || die "Service already registered"
     overrides=$(systemctl show "$name.service" -p DropInPaths --value)
     [[ -z $overrides ]] || die "Existing overrides"
+fi
+if [[ $check == no ]]; then
     listeners=$(ss -H -ltn 'sport = :9000')
     [[ -z $listeners ]] || die "Port 9000 already in use"
     if [[ -z $web ]]; then command -v curl >/dev/null || die "Install curl"; fi
 fi
-if ! id -u "$account" >/dev/null 2>&1; then
-    [[ $check == no ]] || die "Missing $account. --check-only never creates accounts."
-    opts=(--user-group)
-    if [[ -n $uid_hint ]]; then
-        if getent passwd "$uid_hint" >/dev/null; then die "UID already in use"; fi
-        if getent group "$gid_hint" >/dev/null; then die "GID already in use"; fi
-        if [[ $daemon != host ]]; then
-            "$daemon" exec "$container" getent passwd "$uid_hint" >/dev/null || die "Cannot resolve UID in $container"
-            "$daemon" exec "$container" getent group "$gid_hint" >/dev/null || die "Cannot resolve GID in $container"
+if [[ $mode == docker && -n $uid_hint ]]; then
+    uid=$uid_hint
+    gid=$gid_hint
+else
+    if ! id -u "$account" >/dev/null 2>&1; then
+        [[ $check == no ]] || die "Missing $account. --check-only never creates accounts."
+        opts=(--user-group)
+        if [[ -n $uid_hint ]]; then
+            if getent passwd "$uid_hint" >/dev/null; then die "UID already in use"; fi
+            if getent group "$gid_hint" >/dev/null; then die "GID already in use"; fi
+            if [[ $daemon != host ]]; then
+                "$daemon" exec "$container" getent passwd "$uid_hint" >/dev/null || die "Cannot resolve UID in $container"
+                "$daemon" exec "$container" getent group "$gid_hint" >/dev/null || die "Cannot resolve GID in $container"
+            fi
+            groupadd --system --gid "$gid_hint" "$account"
+            opts=(--uid "$uid_hint" --gid "$gid_hint")
         fi
-        groupadd --system --gid "$gid_hint" "$account"
-        opts=(--uid "$uid_hint" --gid "$gid_hint")
-    elif [[ $daemon != host ]]; then
-        die "Verify the monitoring identity, then use --use-kolla-ids or --uid and --gid"
+        useradd --system --no-create-home --shell /usr/sbin/nologin "${opts[@]}" "$account"
     fi
-    useradd --system --no-create-home --shell /usr/sbin/nologin "${opts[@]}" "$account"
+    uid=$(id -u "$account")
+    gid=$(id -g "$account")
+    valid_id "$uid" && valid_id "$gid" || die "Refusing root or invalid UID or GID"
+    [[ -z $uid_hint || $uid == "$uid_hint" ]] || die "Existing $account UID $uid will not be changed"
+    [[ -z $gid_hint || $gid == "$gid_hint" ]] || die "Existing $account GID $gid will not be changed"
+    if [[ $daemon != host ]] && ! "$daemon" exec "$container" getent group "$gid" >/dev/null; then
+        echo "WARN: Cannot resolve host GID $gid in $container. Testing actual socket access." >&2
+    fi
+    if [[ $daemon != host ]] && ! "$daemon" exec "$container" getent passwd "$uid" >/dev/null; then
+        echo "WARN: Cannot resolve host UID $uid in $container. Testing actual socket access." >&2
+    fi
 fi
-uid=$(id -u "$account")
-gid=$(id -g "$account")
-valid_id "$uid" && valid_id "$gid" || die "Refusing root or invalid UID or GID"
-[[ -z $uid_hint || $uid == "$uid_hint" ]] || die "Existing $account UID $uid will not be changed"
-[[ -z $gid_hint || $gid == "$gid_hint" ]] || die "Existing $account GID $gid will not be changed"
-if [[ $daemon != host ]] && ! "$daemon" exec "$container" getent group "$gid" >/dev/null; then
-    echo "WARN: Cannot resolve host GID $gid in $container. Testing actual socket access." >&2
+
+verify_listener() {
+    local pid=$1
+    [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
+    ss -H -ltnp 'sport = :9000' | grep -F "pid=$pid," >/dev/null || return 1
+    if [[ -n $web ]]; then
+        echo "Listener ready. Verify /metrics with your configured credentials."
+        return 0
+    fi
+    curl -fsS --max-time 35 --noproxy '*' http://127.0.0.1:9000/metrics |
+        grep -x 'libvirt_exporter_scrape_success 1' >/dev/null || return 2
+}
+
+if [[ $mode == docker ]]; then
+    options=(--network host --read-only --cap-drop ALL --security-opt no-new-privileges
+        --user "$uid:$gid" "${mounts[@]}")
+    docker run --rm "${options[@]}" "$image_id" --check-config "${args[@]}"
+    if [[ $check == yes ]]; then exit 0; fi
+    cid=$(docker run -d --name "$name" "${options[@]}" "$image_id" "${args[@]}")
+    for attempt in {1..10}; do
+        pid=$(docker inspect --format '{{.State.Pid}}' "$cid") || break
+        if verify_listener "$pid"; then
+            docker update --restart unless-stopped "$cid" || break
+            exit 0
+        elif [[ $? == 2 ]]; then
+            break
+        fi
+        sleep 1
+    done
+    docker stop "$cid"
+    die "Startup or scrape failed. Container retained for docker logs $cid"
 fi
-if [[ $daemon != host ]] && ! "$daemon" exec "$container" getent passwd "$uid" >/dev/null; then
-    echo "WARN: Cannot resolve host UID $uid in $container. Testing actual socket access." >&2
-fi
-args=(--web.listen-address=:9000 "--libvirt.uri=$socket")
-if [[ -n $ceph ]]; then args+=(--collector.ceph-rbd "--ceph.config.file=$ceph"); fi
-if [[ -n $web ]]; then args+=("--web.config.file=$web"); fi
 # /run is often mounted noexec. Stage on the target filesystem.
 stage=$(mktemp -d /opt/libvirt-exporter.XXXXXXXX)
 trap 'rm -f -- "$stage/exporter" "$stage/unit"; rmdir "$stage"' EXIT
@@ -180,12 +235,10 @@ systemctl start "$name"
 for attempt in {1..10}; do
     if systemctl is-active --quiet "$name"; then
         pid=$(systemctl show "$name" -p MainPID --value)
-        if ss -H -ltnp 'sport = :9000' | grep -F "pid=$pid," >/dev/null; then
-            if [[ -n $web ]] || curl -fsS --max-time 35 --noproxy '*' http://127.0.0.1:9000/metrics | grep -x 'libvirt_exporter_scrape_success 1' >/dev/null; then
-                systemctl enable "$name"
-                if [[ -n $web ]]; then echo "Listener ready. Verify /metrics with your configured credentials."; fi
-                exit 0
-            fi
+        if verify_listener "$pid"; then
+            systemctl enable "$name"
+            exit 0
+        elif [[ $? == 2 ]]; then
             break
         fi
     fi

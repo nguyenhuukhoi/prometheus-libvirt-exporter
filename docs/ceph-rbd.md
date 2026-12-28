@@ -55,25 +55,15 @@ fi
 Continue only if the socket check prints OK. This checks the file type
 only. Verify the exporter's access later with `libvirt_exporter_scrape_success`.
 
-**Kolla with Docker or Podman**. Read both the numeric UID and primary
-GID from the monitoring identity inside the libvirt container. Run this
-on each compute. Keep the values in the same shell for the next steps.
-The examples assume shared user namespaces. With user namespace remapping,
-verify the translated IDs and socket permissions separately.
+**Kolla with Docker or Podman**. The installer reads both IDs automatically.
+Use the following commands to verify ownership before granting access to
+Ceph files or running the manual Docker examples. Run on each compute in
+the same shell. Substitute `podman` if it runs the libvirt daemon.
+These examples assume shared user namespaces. With remapping, verify
+the translated IDs and socket permissions separately.
 
 ```sh
-exporter_user=$(sudo bash install.sh --print-container-user --runtime docker) || exit 1
-monitor_uid=${exporter_user%:*}
-monitor_gid=${exporter_user#*:}
-echo "$exporter_user"
-getent passwd "$monitor_uid" || echo "No host user found"
-getent group "$monitor_gid" || echo "No host group found"
-```
-
-For Podman use `--runtime podman`. For a registry deployment without
-the script, obtain the same values directly from the running container.
-
-```sh
+# Read the actual monitoring UID and primary GID. They may differ.
 monitor_uid=$(sudo docker exec nova_libvirt id -u prometheus) || exit 1
 monitor_gid=$(sudo docker exec nova_libvirt id -g prometheus) || exit 1
 test "$monitor_uid" -gt 0 && test "$monitor_gid" -gt 0 || exit 1
@@ -302,16 +292,25 @@ sudo -u libvirt-exporter ceph-conf -c /etc/libvirt-exporter/ceph/primary.conf \
   -n client.libvirt-exporter --lookup mon_host
 ```
 
-Before installing, test the newly built binary from the checkout.
-Include `--web-config /etc/libvirt-exporter/web.yml` if applicable.
+From the checkout, use the following commands for systemd. Prepare the
+host account first for a standalone check. Include
+`--web-config /etc/libvirt-exporter/web.yml` in both commands if applicable.
 
 ```sh
-sudo bash install.sh --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
+# Optional. Check libvirt and Ceph access without changing the running service.
+sudo ./install.sh --systemd --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
+
+# First installation only. Repeat the check, install the binary and start systemd.
+sudo ./install.sh --systemd --ceph-config /etc/libvirt-exporter/clusters.yml
 ```
 
-This checks access without starting another exporter. For a fresh systemd
-installation, you can instead use the [installer](../README.md#check-access-and-install-on-a-linux-compute)
-without `--check-only` and skip manual installation and unit creation.
+After a successful install, skip the manual steps and
+[verify collection](#verify-collection). The check runs `rbd info` for
+at most one eligible disk per cluster. A warning that image access is
+unverified means no successful probe was possible. Check the actual
+RBD metrics after startup because this step does not run `rbd du`.
+
+#### Manual systemd installation or upgrade
 
 For a manual installation or upgrade, copy the tested binary into /opt.
 
@@ -454,6 +453,30 @@ No host Ceph packages are required. The process uses the
 same numeric UID and GID as the monitoring account. Mount only the socket
 and the dedicated exporter configuration. Preserve existing web flags and
 mount the corresponding certificates if required.
+
+#### Using the installer
+
+With `install.sh` on the compute, select the local Ceph image you just
+verified. The installer resolves the UID and GID again. It mounts the
+socket and /etc/libvirt-exporter read-only. Keep all referenced files
+under that directory. Include `--web-config /etc/libvirt-exporter/web.yml`
+in both commands if applicable.
+
+```sh
+# Optional. Run a temporary container with the real config and exit without listening.
+sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
+  --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
+
+# First installation only. Start the same image after checking access again.
+sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
+  --ceph-config /etc/libvirt-exporter/clusters.yml
+```
+
+The check uses the Ceph tools inside the image and probes at most one
+eligible disk per cluster. After installation, skip the manual launch and
+[verify collection](#verify-collection).
+
+#### Manual Docker deployment without the installer
 
 Test the image and its mounts before replacing the current service.
 This exits without opening port 9000. An image access warning means the

@@ -8,9 +8,9 @@ plain HTTP and collect libvirt metrics without Ceph.
 Use `--check-config` to test libvirt and optional Ceph and web settings
 as the service account before starting the exporter. The repository
 includes a [Linux installer](README.md#check-access-and-install-on-a-linux-compute)
-with a check-only mode and Kolla UID/GID diagnostics. Use
-`--print-container-user` to obtain the Docker or Podman user argument
-and `--use-kolla-ids` for a new systemd account after verifying both IDs.
+with two deployment modes. Choose `--systemd` or `--docker`. Both
+automatically detect Kolla UID/GID and support `--check-only` with
+`--ceph-config`. Docker uses a local image and systemd uses a host binary.
 Explicit numeric overrides now require both `--uid` and `--gid`.
 
 ## Before upgrading
