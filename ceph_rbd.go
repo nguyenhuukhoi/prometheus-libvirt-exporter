@@ -156,9 +156,12 @@ func (r *rbdCollector) query(command, image string, out interface{}, extra ...st
 		return ctx.Err()
 	}
 	if err != nil {
-		return err
+		return cephCommandError(err)
 	}
-	return json.Unmarshal(data, out)
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("invalid rbd JSON response")
+	}
+	return nil
 }
 
 type rbdUsage struct {
@@ -221,6 +224,9 @@ func (r *rbdCollector) scan(host string, domains []domainMeta) []prometheus.Metr
 		metrics = append(metrics, m)
 	}
 	var disks, skipped, failures uint64
+	// One example per distinct error and pool per cluster scan. Cap even
+	// when a compute has many pools. Metrics still count every failure.
+	logged := make(map[string]bool)
 	for _, d := range domains {
 		if d.libvirtDomain.ID < 0 {
 			continue
@@ -239,7 +245,11 @@ func (r *rbdCollector) scan(host string, domains []domainMeta) []prometheus.Metr
 			v, snapshots, err := r.usage(image)
 			if err != nil {
 				failures++
-				logger.Warn("RBD query failed", "ceph_cluster", r.name, "image", image, "err", err)
+				reason := parts[0] + "/" + err.Error()
+				if len(logged) < 5 && !logged[reason] {
+					logged[reason] = true
+					logger.Warn("RBD query failed", "ceph_cluster", r.clusterName(), "image", image, "err", err)
+				}
 				continue
 			}
 			if v == nil {
@@ -254,6 +264,9 @@ func (r *rbdCollector) scan(host string, domains []domainMeta) []prometheus.Metr
 		}
 	}
 	key = attachment{}
+	if suppressed := failures - uint64(len(logged)); suppressed > 0 {
+		logger.Warn("Additional RBD query failures", "ceph_cluster", r.clusterName(), "suppressed", suppressed)
+	}
 	emit(r.desc.disks, disks, host)
 	emit(r.desc.errors, failures, host)
 	emit(r.desc.skipped, skipped, host)

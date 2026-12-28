@@ -43,32 +43,23 @@ func checkConfig(out io.Writer, e *LibvirtExporter, webFile string, cfg rbdConfi
 		_, cliErr := exec.LookPath("rbd")
 		report("rbd CLI", cliErr)
 		if parseErr == nil {
-			var collectors []*rbdCollector
-			var group *rbdClusters
-			switch r := source.(type) {
-			case *rbdCollector:
-				collectors = []*rbdCollector{r}
-			case *rbdClusters:
-				group = r
-				collectors = r.collectors
-			}
+			collectors, group := rbdCollectors(source)
 			samples, unmatched := checkSamples(group, collectors, domains)
 			if unmatched > 0 {
 				report("Ceph routing", fmt.Errorf("%d disk(s) with unknown or mixed monitor endpoints", unmatched))
 			}
 			for _, r := range collectors {
-				name := r.name
-				if name == "" {
-					name = "default"
-				}
-				prefix := "Ceph " + name + " "
-				report(prefix+"config "+r.config.conf, readableFile(r.config.conf))
+				prefix := "Ceph " + r.clusterName() + " "
+				confErr := readableFile(r.config.conf)
+				report(prefix+"config "+r.config.conf, confErr)
+				var keyErr error
 				if r.config.keyring != "" {
-					report(prefix+"keyring "+r.config.keyring, readableFile(r.config.keyring))
+					keyErr = checkKeyring(r.config)
+					report(prefix+"keyring "+r.config.keyring, keyErr)
 				} else {
 					fmt.Fprintf(out, "[WARN] %skeyring uses Ceph client defaults\n", prefix)
 				}
-				if err != nil || cliErr != nil || samples[r] == "" {
+				if err != nil || cliErr != nil || confErr != nil || keyErr != nil || samples[r] == "" {
 					fmt.Fprintf(out, "[WARN] %simage access unverified (no eligible disk or dependency unavailable)\n", prefix)
 					continue
 				}

@@ -13,6 +13,12 @@ automatically detect Kolla UID/GID and support `--check-only` with
 `--ceph-config`. Docker uses a local image and systemd uses a host binary.
 Explicit numeric overrides now require both `--uid` and `--gid`.
 
+Ceph diagnostics now identify common CLI failures without printing raw
+stderr. Startup checks file access and `--check-config` checks the client
+section in explicit keyrings. Repeated errors are grouped per cluster scan.
+[RBD metric labels](docs/ceph-rbd.md#rbd-metric-labels) and failure counts
+are unchanged.
+
 Rerun `install.sh --systemd` for a [binary upgrade](docs/ceph-rbd.md#upgrade-an-existing-systemd-service).
 It checks the candidate with the current unit arguments, preserves the
 unit and restores the previous binary if restart or verification fails.

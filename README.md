@@ -237,23 +237,77 @@ instead. At startup the exporter reads each cluster's `mon_host` with
 sources of the form `pool/image`.
 Namespaced images, inactive domains and non-RBD disks are not queried.
 
-The first scrape starts a background scan. Later scrapes serve the last
-completed scan and trigger a new one when due. Each cluster runs at most one scan at a time.
-Each command has its own timeout. Disks without valid fast-diff are skipped
-to avoid expensive object scans. Failed or skipped disks have no usage
-samples in the new scan. Monitor both error counts and the timestamp.
+### RBD metrics
 
-Metric | Meaning
----|---
-`libvirt_domain_rbd_used_bytes` | Image usage from `rbd du --merge-snapshots`, including snapshots, before replication. This cannot measure guest filesystem free space.
-`libvirt_domain_rbd_provisioned_bytes` | Logical image size
-`libvirt_domain_rbd_snapshot_count` | Image snapshot count
-`libvirt_domain_rbd_collector_disks` | Active RBD disks discovered on the host
-`libvirt_domain_rbd_collector_skipped` | Disks skipped by filters or fast-diff checks
-`libvirt_domain_rbd_collector_errors` | Disks with failed queries
-`libvirt_domain_rbd_last_update_timestamp_seconds` | Completion time of the latest scan, including partial scans
-`libvirt_domain_rbd_routing_errors` | Disks with missing, unknown or conflicting monitors on this host in the current scrape (YAML mode only)
+All eight `libvirt_domain_rbd_*` metrics are **gauges**. Read them directly
+in PromQL. The error and skipped counts can decrease between scans, so
+avoid `rate()` and `increase()` on these values.
 
+The first scrape starts a background scan. Subsequent scrapes return the
+last completed results and start another scan when due. Each cluster runs
+at most one scan at a time. The default refresh interval is 10 minutes
+and the default timeout is 20 seconds per Ceph command. Only routing
+errors are computed on every scrape.
+
+#### Disk usage and capacity
+
+Each active VM disk attachment with a successful query produces three samples.
+
+| Metric | Unit | What it measures |
+| --- | --- | --- |
+| `libvirt_domain_rbd_used_bytes` | Bytes | Storage allocated to the image including snapshots, before replication. Taken from `used_size` in `rbd du --merge-snapshots`. |
+| `libvirt_domain_rbd_provisioned_bytes` | Bytes | Logical capacity presented by the image. The exporter checks that `provisioned_size` from `rbd du` matches `size` from `rbd info`. |
+| `libvirt_domain_rbd_snapshot_count` | Snapshots | Number of snapshots reported by `rbd info` for this image. Their storage is already included in `used_bytes`. |
+
+For example, a 100 GiB image using 35 GiB in Ceph has a 35% allocation
+ratio. Retained snapshots can push this ratio above 100%. Use guest
+filesystem metrics for disk-full alerts because this ratio can differ
+from `df` inside the VM.
+
+```promql
+100 * libvirt_domain_rbd_used_bytes
+  / (libvirt_domain_rbd_provisioned_bytes > 0)
+```
+
+**Zero and missing data mean different things.** A zero usage sample means
+Ceph reported zero allocated bytes. If a disk was skipped or its query
+failed, all three samples for that attachment are absent from the completed
+scan. They can also be absent while the first scan is running.
+
+#### Collection health and freshness
+
+The first four gauges below describe the last completed scan on a compute,
+separately for each cluster in YAML mode. A shared image attached to two
+VMs counts as two attachments.
+
+| Metric | Unit | How to interpret it |
+| --- | --- | --- |
+| `libvirt_domain_rbd_collector_disks` | Attachments | Active RBD disks discovered before pool and fast-diff filtering. Includes successful, skipped and failed attachments. In YAML mode only disks routed to this cluster count. |
+| `libvirt_domain_rbd_collector_skipped` | Attachments | Disks excluded by the pool allowlist, an unsupported source name, missing `fast-diff` or nonempty image flags. The exporter skips expensive full scans. |
+| `libvirt_domain_rbd_collector_errors` | Attachments | Failed queries, including authentication errors, timeouts and inconsistent image data. Each failed attachment counts once even if repeated logs are suppressed. Zero errors can mean every disk was skipped. |
+| `libvirt_domain_rbd_last_update_timestamp_seconds` | Unix seconds | When the scan finished, even if every query failed. Absent before the first scan completes. Check errors and skips alongside this timestamp. |
+| `libvirt_domain_rbd_routing_errors` | Attachments | Host-wide count of disks with missing, unknown or conflicting monitor endpoints on the current scrape. YAML mode only. These disks never enter a cluster scan. |
+
+For example, 12 discovered attachments, 2 skipped and 1 failed yield
+**9 successfully queried attachments**. Leave routing errors out of
+this calculation because unrouted disks are already excluded from the scan.
+
+```promql
+libvirt_domain_rbd_collector_disks
+  - libvirt_domain_rbd_collector_skipped
+  - libvirt_domain_rbd_collector_errors
+```
+
+To graph the age of the latest completed scan in seconds, use
+
+```promql
+time() - libvirt_domain_rbd_last_update_timestamp_seconds
+```
+
+#### RBD labels and shared images
+
+See [RBD metric labels and PromQL examples](docs/ceph-rbd.md#rbd-metric-labels)
+for the meaning of each label and which metrics support it.
 The three disk gauges use `host`, `domain`, `instanceId`, `instanceName`,
 `projectId`, `projectName`, `target_device`, `pool` and `image`. The other
 gauges use `host`. YAML mode adds `ceph_cluster` to every RBD series except
@@ -270,6 +324,8 @@ sum by (ceph_cluster, pool) (
 
 
 ## metrics
+For Ceph disk usage, snapshots and collection health, see [RBD metrics](#rbd-metrics).
+
 Name | Label |Description
 ---------|---------|-------------
 up|"host"|scraping libvirt's metrics state

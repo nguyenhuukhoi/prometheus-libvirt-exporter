@@ -6,6 +6,9 @@ Choose **one row** and follow that section from top to bottom on the
 compute. Each path ends with its own metrics check. Run one exporter
 per compute for both libvirt and Ceph.
 
+Already collecting metrics? See [what each RBD metric measures](#rbd-metrics)
+and [how to interpret a partial scan](#example-of-a-partial-scan).
+
 | What is installed now? | Which steps should I follow? |
 | --- | --- |
 | You want systemd and have no unit yet, even if a binary exists under /opt | [A. Install on the host](#option-a-systemd) |
@@ -112,9 +115,9 @@ getent group "$monitor_gid" || {
 Example output on a compute where neither numeric ID resolves locally
 
 ```text
-Kolla prometheus UID:GID = 42472:42472
-No host user found for UID 42472
-No host group found for GID 42472
+Kolla prometheus UID:GID = 32001:32001
+No host user found for UID 32001
+No host group found for GID 32001
 ```
 
 **Both “No host” messages are expected on a fresh compute.** The first
@@ -147,7 +150,7 @@ getent group libvirt-exporter || {
 | --- | --- |
 | Both names and both numeric IDs are available | Create the account and group below before the standalone check. |
 | The existing account has the same UID and primary GID as Kolla | Reuse it and skip creation. |
-| The account has different IDs, for example `996:986` while Kolla reports `42472:42472` | Skip account creation. Follow [Fix an existing Kolla account](#fix-an-existing-kolla-account) below. |
+| The account has different IDs, for example `901:902` while Kolla reports `32001:32001` | Skip account creation. Follow [Fix an existing Kolla account](#fix-an-existing-kolla-account) below. |
 | Only the group name exists, or another identity owns either ID | Resolve the conflict before creating the account. Do not reassign IDs or change an unrelated group. |
 
 Run these commands **only for the first row**.
@@ -526,9 +529,9 @@ getent group "$monitor_gid" || {
 Example output on a compute where neither numeric ID resolves locally
 
 ```text
-Kolla prometheus UID:GID = 42472:42472
-No host user found for UID 42472
-No host group found for GID 42472
+Kolla prometheus UID:GID = 32001:32001
+No host user found for UID 32001
+No host group found for GID 32001
 ```
 
 **Both “No host” messages are expected on a fresh compute.** The first
@@ -797,7 +800,7 @@ CGO_ENABLED=0 go build -trimpath -mod=vendor \
 sudo ./install.sh --systemd --check-only
 ```
 
-If the check reports `Existing libvirt-exporter UID 996 will not be changed`
+If the check reports `Existing libvirt-exporter UID 901 will not be changed`
 or a GID mismatch, follow [Fix an existing Kolla account](#fix-an-existing-kolla-account)
 before retrying. Repeating the install command alone cannot fix this.
 
@@ -836,6 +839,198 @@ a `libvirt_domain_rbd_used_bytes` sample for an eligible running VM.
 Zero errors alone do not confirm disk usage was collected.
 
 If the checks pass and the scrape target is unchanged, the upgrade is complete.
+
+## RBD metrics
+
+All eight `libvirt_domain_rbd_*` metrics are **gauges**. Read the values
+directly in PromQL. Even the error and skipped counts can decrease on
+the next scan. Do not apply `rate()` or `increase()` to these counts.
+
+The first scrape starts a background scan. Later scrapes return the last
+completed scan until the next one finishes. The default refresh interval
+is 10 minutes. Only `libvirt_domain_rbd_routing_errors` is computed from
+the current scrape.
+
+### Disk usage and capacity
+
+Each successful query produces all three gauges for one active RBD
+attachment. If the scan skips that attachment or the query fails, the
+completed scan contains **none of the three samples** for that attachment.
+Do not replace missing samples with zero in a dashboard.
+
+#### `libvirt_domain_rbd_used_bytes`
+
+**Bytes allocated to the image, including snapshots.** The exporter reads
+`used_size` from `rbd du --merge-snapshots`. Divide by `1024^3` for GiB.
+The value excludes replication overhead. It can differ from `df` inside
+the guest because Ceph measures allocated storage and the guest measures
+its filesystem. A reported zero means Ceph returned zero allocated bytes.
+
+#### `libvirt_domain_rbd_provisioned_bytes`
+
+**Logical size of the RBD image in bytes.** The exporter checks that
+`provisioned_size` from `rbd du` matches `size` from `rbd info`. A thin
+image can expose 100 GiB to the VM while using 35 GiB in Ceph. In that
+case this gauge reports 100 GiB and `used_bytes` reports 35 GiB, both
+encoded in bytes. Subtracting them does not give guest free space.
+
+#### `libvirt_domain_rbd_snapshot_count`
+
+**Number of snapshots on this image.** The source is `snapshot_count`
+from `rbd info`. A value of `3` means three snapshots. It tells you
+nothing about their individual sizes. Snapshot usage is already included
+in `used_bytes`. Retained blocks can push the usage ratio above 100%.
+
+### Collection health and freshness
+
+The next four gauges describe one completed scan on a compute, separately
+for each configured cluster in YAML mode. A disk attached to two VMs
+counts as two attachments. Powered-off VMs, unattached images and local
+disks are outside the scan.
+
+#### `libvirt_domain_rbd_collector_disks`
+
+**Number of active RBD attachments discovered before filtering.** This
+includes successful, skipped and failed attachments. In YAML mode only
+attachments routed to this cluster enter its scan. A zero means the scan
+received no active RBD attachments for that cluster. Check routing errors
+if you expected disks here.
+
+#### `libvirt_domain_rbd_collector_errors`
+
+**Number of attachments whose usage query failed.** Each failed attachment
+counts once, even when repeated log messages are suppressed. Examples
+include an unreadable keyring, a timeout, invalid JSON or an image ID or
+size mismatch between `rbd info` and `rbd du`. For a nonzero value, check
+the exporter log for the failing cluster and image. A zero can also mean
+that every disk was skipped.
+
+#### `libvirt_domain_rbd_collector_skipped`
+
+**Number of attachments deliberately excluded from usage reporting.**
+The exporter skips pools outside the allowlist, unsupported source names,
+images without `fast-diff` and images with nonempty `rbd info` flags.
+It avoids a potentially expensive full scan. If the count is unexpected,
+check the configured pools, the `pool/image` source, features and flags.
+Skipped attachments do not increment `collector_errors`.
+
+#### `libvirt_domain_rbd_last_update_timestamp_seconds`
+
+**Unix timestamp in seconds when the scan finished.** It advances even
+if some or all queries failed. Before the first scan completes this
+sample is absent. To graph the age of the last result in seconds, use
+
+```promql
+time() - libvirt_domain_rbd_last_update_timestamp_seconds
+```
+
+An age of `120` means the scan finished two minutes ago. Compare the age
+with the configured refresh interval, scrape interval and scan duration.
+Check errors and skips separately to assess whether the result is complete.
+
+#### `libvirt_domain_rbd_routing_errors`
+
+**Number of active attachments that could not be assigned to one Ceph
+cluster on this scrape.** This host-wide gauge exists only in YAML mode.
+Missing, unknown or mixed monitor endpoints cause a routing error.
+Compare the monitor names and ports in the domain XML with the configured
+endpoints. Unrouted disks never enter a cluster scan and therefore do
+not increment its disk, skipped or error counts.
+
+### Example of a partial scan
+
+Suppose the latest scan on `compute01.example.org` for cluster `primary` discovered
+12 attachments. Two were skipped by the pool filter and one failed
+authentication. The last scan produced usage data for **9 attachments**.
+
+| Metric | Example value | Interpretation |
+| --- | ---: | --- |
+| `libvirt_domain_rbd_collector_disks` | 12 | Attachments sent to this cluster's scan |
+| `libvirt_domain_rbd_collector_skipped` | 2 | Excluded by policy or image features |
+| `libvirt_domain_rbd_collector_errors` | 1 | Failed query |
+
+Use this expression to count successful attachments in the completed scan.
+
+```promql
+libvirt_domain_rbd_collector_disks
+  - libvirt_domain_rbd_collector_skipped
+  - libvirt_domain_rbd_collector_errors
+```
+
+Keep routing errors separate because they describe the current scrape.
+In YAML mode an attachment removed since the last scan can disappear
+from disk samples before the cached scan counts refresh.
+
+## RBD metric labels
+
+Use these exact, case-sensitive names in PromQL and Grafana. All eight
+metrics are gauges. Each row below describes the labels emitted by the
+exporter before Prometheus adds scrape labels such as `job` and `instance`.
+
+| Metric | What one sample represents | Exporter labels |
+| --- | --- | --- |
+| `libvirt_domain_rbd_used_bytes` | RBD usage including snapshots, before replication | Disk labels below |
+| `libvirt_domain_rbd_provisioned_bytes` | Logical size of the RBD image | Disk labels below |
+| `libvirt_domain_rbd_snapshot_count` | Number of image snapshots | Disk labels below |
+| `libvirt_domain_rbd_collector_disks` | Active RBD attachments discovered before pool and fast-diff filtering | `host`, plus `ceph_cluster` with YAML |
+| `libvirt_domain_rbd_collector_errors` | Attachments whose queries failed in the last scan | `host`, plus `ceph_cluster` with YAML |
+| `libvirt_domain_rbd_collector_skipped` | Attachments excluded by filters or lacking usable fast-diff | `host`, plus `ceph_cluster` with YAML |
+| `libvirt_domain_rbd_last_update_timestamp_seconds` | Unix time when the last scan finished, even with errors | `host`, plus `ceph_cluster` with YAML |
+| `libvirt_domain_rbd_routing_errors` | Active disks whose monitor endpoints did not resolve to one cluster during this scrape | `host` only, emitted only with YAML |
+
+### Disk labels
+
+Each disk gauge represents one active VM attachment. An image attached
+to two VMs can produce two samples. The same image name can also appear
+in different pools or clusters.
+
+| Label | Example | Meaning and use |
+| --- | --- | --- |
+| `host` | `compute01.example.org` | Compute hostname reported by libvirt. Use this to locate the hypervisor. |
+| `domain` | `instance-0000002a` | Internal libvirt domain name used with `virsh`. |
+| `instanceId` | `00000000-0000-4000-8000-000000000002` | Domain UUID identifying the OpenStack server. Prefer this for per-VM filters. |
+| `instanceName` | `web-01` | Nova server display name from domain metadata. Names may repeat. |
+| `projectId` | `00000000000040008000000000000003` | UUID of the VM's owning OpenStack project. Prefer this for project aggregation. |
+| `projectName` | `example-project` | Project display name from Nova metadata. |
+| `target_device` | `vda` | Disk target in the domain XML. Combine it with `instanceId` to select a VM disk. |
+| `pool` | `volumes` | Ceph pool from the first part of the RBD source. |
+| `image` | `volume-00000000-0000-4000-8000-000000000001` | RBD image name without the pool. Other images can have different naming schemes. |
+| `ceph_cluster` | `primary` | Value of `clusters[].name` in YAML. Present even with one YAML entry. Omitted when using single-cluster CLI flags. |
+
+Nova metadata fields may be empty on non-OpenStack domains. Prometheus
+`instance` usually identifies the scrape endpoint. Use `instanceId` to
+identify the VM. The backing image and guest filesystem measure different
+things. These gauges do not show free space inside the guest.
+
+### Find an image or VM in Prometheus
+
+If the log shows `ceph_cluster=primary` and
+`image=volumes/volume-00000000-0000-4000-8000-000000000001`,
+split the log value at the slash. This query returns GiB per attachment.
+
+```promql
+libvirt_domain_rbd_used_bytes{
+  ceph_cluster="primary",
+  pool="volumes",
+  image="volume-00000000-0000-4000-8000-000000000001"
+} / 1024^3
+```
+
+For one VM, show usage in GiB by disk and backend. Substitute the VM UUID.
+
+```promql
+sum by (instanceId, instanceName, target_device, ceph_cluster, pool, image) (
+  libvirt_domain_rbd_used_bytes{job="libvirt",instanceId="00000000-0000-4000-8000-000000000002"}
+) / 1024^3
+```
+
+Failed or skipped disks have no usage sample in the completed scan.
+Check errors for the same compute and cluster. Adding `image`, `pool`
+or `instanceId` to this query would exclude the collector gauge.
+
+```promql
+libvirt_domain_rbd_collector_errors{host="compute01.example.org",ceph_cluster="primary"}
+```
 
 ## Verify collection
 
@@ -1022,6 +1217,19 @@ installation. Verify the same Prometheus target after rollback.
 
 ### RBD query failed with info exit status 13
 
+At startup the exporter checks the config and explicit keyring paths.
+File errors include the effective UID and GID. A failed monitor lookup
+prevents startup. Other file warnings allow healthy collectors to continue.
+Run `--check-only` with the chosen installer mode and Ceph configuration
+to check that the keyring contains the configured `[client.ID]` section.
+
+For `ceph-conf`, `rbd info` and `rbd du`, known errors include a short
+diagnosis. Raw stderr and keyring contents are excluded. Each cluster
+scan logs one example per pool and error, up to five examples, then a
+summary of additional failures. The error gauge still counts every
+failed attachment. Log fields such as `path`, `uid`, `gid` and `suppressed`
+are not Prometheus labels.
+
 The exporter reached the [RBD image metadata request](https://docs.ceph.com/en/latest/man/8/rbd/)
 before the usage query. Exit status 13 suggests an access problem. It
 does not identify whether local file access, authentication or pool
@@ -1113,7 +1321,7 @@ systemctl show "$service" -p LoadState -p ActiveState -p User -p Group
 if sudo test -d "$cfg"; then sudo find "$cfg" -xdev -printf '%U:%G %m %p\n'; fi
 ```
 
-Example output starts with `Host 996:986 -> Kolla 42472:42472`. Use
+Example output starts with `Host 901:902 -> Kolla 32001:32001`. Use
 the detected numbers. Stop if the group is shared, another service uses
 the account, or the unit uses numeric IDs. Check for files outside
 `/etc/libvirt-exporter`, including TLS files, and named ACLs or policies

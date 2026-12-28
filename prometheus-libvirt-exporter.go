@@ -339,6 +339,7 @@ func main() {
 				if err != nil {
 					return nil, fmt.Errorf("invalid Ceph RBD configuration: %w", err)
 				}
+				logRBDFileIssues(exporter.rbd)
 			}
 			if err := b.Registry.Register(exporter); err != nil {
 				return nil, err

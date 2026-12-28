@@ -28,15 +28,15 @@ case ${0##*/} in
         [[ $RUNTIME == "${0##*/}" ]] || exit 1
         case "$1 $3" in
             inspect*) echo true ;;
-            "exec id") if [[ $4 == -g ]]; then echo "${MON_GID-43000}"; else echo 42472; fi ;;
-            "exec getent") [[ $4:$5 == passwd:42472 || $4:$5 == group:43000 ]] ;;
+            "exec id") if [[ $4 == -g ]]; then echo "${MON_GID-43000}"; else echo 32001; fi ;;
+            "exec getent") [[ $4:$5 == passwd:32001 || $4:$5 == group:43000 ]] ;;
         esac ;;
     id)
         if [[ ${NEW:-} == yes && ! -e $LOG.created ]]; then exit 1; fi
         if [[ $1 == -g ]]; then echo "$TEST_GID"; else echo "$TEST_UID"; fi ;;
     getent) [[ $1:$2 == "${TAKEN:-}" ]] || exit 2; echo 'occupied:x' ;;
     groupadd) [[ $* == '--system --gid 43000 libvirt-exporter' ]] ;;
-    useradd) [[ $* == *'--uid 42472 --gid 43000 libvirt-exporter' ]] && touch "$LOG.created" ;;
+    useradd) [[ $* == *'--uid 32001 --gid 43000 libvirt-exporter' ]] && touch "$LOG.created" ;;
     runuser) shift 3; exec "$@" ;;
     ss) if [[ $2 == -ltnp ]]; then echo 'users:(("exporter",pid=123,fd=3))'; fi ;;
     systemctl)
@@ -58,9 +58,9 @@ for cmd in docker podman id getent groupadd useradd runuser ss systemctl curl; d
 cat > prometheus-libvirt-exporter <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$LOG"
-[[ $1 == --check-config && $TEST_UID == 42472 && $TEST_GID == 43000 ]]
+[[ $1 == --check-config && $TEST_UID == 32001 && $TEST_GID == 43000 ]]
 EOF
-export TEST_UID=42472 TEST_GID=43000 HEALTH=1 RUNTIME=host
+export TEST_UID=32001 TEST_GID=43000 HEALTH=1 RUNTIME=host
 export TEST_UNIT="$tmp/etc/systemd/system/prometheus-libvirt-exporter.service"
 export TEST_DEST="$tmp/opt/prometheus-libvirt-exporter/prometheus-libvirt-exporter"
 export TEST_SOCKET="$tmp/libvirt-sock-ro"
@@ -76,13 +76,13 @@ for RUNTIME in host docker podman; do
     grep -Fq -- '--collector.ceph-rbd --ceph.config.file=/etc/clusters.yml --web.config.file=/etc/web.yml' "$LOG"
 done
 if run_install; then exit 1; fi
-if TEST_UID=996 run_install --systemd --check-only > output 2>&1; then exit 1; fi
-grep -F 'UID 996 will not be changed' output
-if TEST_GID=986 run_install --systemd --check-only > output 2>&1; then exit 1; fi
-grep -F 'GID 986 will not be changed' output
-if run_install --systemd --check-only --uid 996 --gid 43000; then exit 1; fi
+if TEST_UID=901 run_install --systemd --check-only > output 2>&1; then exit 1; fi
+grep -F 'UID 901 will not be changed' output
+if TEST_GID=902 run_install --systemd --check-only > output 2>&1; then exit 1; fi
+grep -F 'GID 902 will not be changed' output
+if run_install --systemd --check-only --uid 901 --gid 43000; then exit 1; fi
 if grep -E '^(groupadd|useradd|systemctl (start|enable|restart|stop)) ' "$LOG"; then exit 1; fi
-for taken in passwd:42472 group:43000; do
+for taken in passwd:32001 group:43000; do
     if NEW=yes TAKEN=$taken run_install --systemd; then exit 1; fi
 done
 if grep -E '^(groupadd|useradd) ' "$LOG"; then exit 1; fi
@@ -149,8 +149,8 @@ for RUNTIME in host docker podman; do
         TEST_UID=998 TEST_GID=997 run_install --docker
         pair=998:997
     else
-        TEST_UID=996 TEST_GID=986 run_install --docker
-        pair=42472:43000
+        TEST_UID=901 TEST_GID=902 run_install --docker
+        pair=32001:43000
         if grep -E '^id ' "$LOG"; then exit 1; fi
     fi
     test "$(grep -Fc -- "--user $pair " "$LOG")" = 2

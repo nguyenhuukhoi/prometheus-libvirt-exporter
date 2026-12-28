@@ -124,6 +124,9 @@ func TestMultiClusterSameImage(t *testing.T) {
 	}
 	for _, f := range families {
 		if strings.HasSuffix(f.GetName(), "routing_errors") {
+			if len(f.Metric[0].Label) != 1 || f.Metric[0].Label[0].GetName() != "host" {
+				t.Fatalf("unexpected routing labels: %v", f)
+			}
 			if f.Metric[0].GetGauge().GetValue() != 0 {
 				t.Fatal(f)
 			}
@@ -136,6 +139,19 @@ func TestMultiClusterSameImage(t *testing.T) {
 			labels := map[string]string{}
 			for _, l := range m.Label {
 				labels[l.GetName()] = l.GetValue()
+			}
+			want := []string{"host", "ceph_cluster"}
+			switch f.GetName() {
+			case "libvirt_domain_rbd_used_bytes", "libvirt_domain_rbd_provisioned_bytes", "libvirt_domain_rbd_snapshot_count":
+				want = append(want, "domain", "instanceId", "instanceName", "projectId", "projectName", "target_device", "pool", "image")
+			}
+			if len(labels) != len(want) {
+				t.Fatalf("%s: unexpected labels %v", f.GetName(), labels)
+			}
+			for _, key := range want {
+				if _, ok := labels[key]; !ok {
+					t.Fatalf("%s: missing %s", f.GetName(), key)
+				}
 			}
 			cluster := labels["ceph_cluster"]
 			if cluster != "fast" && cluster != "slow" {

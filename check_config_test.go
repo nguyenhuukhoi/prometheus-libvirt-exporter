@@ -24,8 +24,8 @@ func TestCheckFailure(t *testing.T) {
 func TestCheckHints(t *testing.T) {
 	for err, hint := range map[error]string{
 		os.ErrPermission: "socket",
-		errors.New("Failed to find user record for uid '996'"):  "UID mapping",
-		errors.New("Failed to find group record for gid '986'"): "GID mapping",
+		errors.New("Failed to find user record for uid '901'"):  "UID mapping",
+		errors.New("Failed to find group record for gid '902'"): "GID mapping",
 		errors.New("polkit denied"):                             "unix.monitor",
 	} {
 		if got := libvirtHint(err); !errors.Is(got, err) || !strings.Contains(got.Error(), hint) {
