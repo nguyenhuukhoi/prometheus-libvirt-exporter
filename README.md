@@ -148,10 +148,10 @@ sudo -u libvirt-exporter /opt/prometheus-libvirt-exporter/prometheus-libvirt-exp
 `--check-config` exits without binding a port. It validates web settings,
 connects to libvirt and lists domains. With Ceph enabled it also checks
 configuration files, explicit keyrings, monitor routing and runs
-`rbd info` on at most one eligible active disk per cluster. A warning
-about an unverified image means access still needs testing. Exit status
-is nonzero for failures. Always verify a full scrape and Ceph collection
-after starting the service. The check does not run `rbd du`.
+`rbd info` on at most one eligible active disk per cluster. Failures return
+a nonzero exit status. If no eligible image was available, verify access
+once a disk is attached. Always verify a full scrape and Ceph collection
+after starting the service because the check skips `rbd du`.
 
 ## Authentication and TLS
 
@@ -162,12 +162,7 @@ existing HTTP endpoint remains available without authentication.
 
 ## Scrape health
 
-| Metric | Interpretation |
-|---|---|
-| `libvirt_exporter_build_info` | Version, source revision and Go toolchain |
-| `libvirt_exporter_scrape_duration_seconds` | Wall time for libvirt collection |
-| `libvirt_exporter_scrape_success` | 1 on success, 0 on a failed or partial scrape |
-| `libvirt_exporter_scrape_errors` | Failed operations in this scrape, excluding recovered batch failures |
+See [Metrics](#metrics) for the four `libvirt_exporter_*` gauges.
 
 The exporter reads the hostname once and requests state, CPU, memory, network and disk
 statistics in two concurrent batches. It joins records by UUID and device target, with
@@ -237,6 +232,67 @@ instead. At startup the exporter reads each cluster's `mon_host` with
 sources of the form `pool/image`.
 Namespaced images, inactive domains and non-RBD disks are not queried.
 
+## Metrics
+
+Use the full names below in PromQL. The Labels column uses these shortcuts
+for labels set by the exporter.
+
+- **Host** includes `host`.
+- **VM** includes `host`, `domain`, `instanceName`, `instanceId`, `flavorName`,
+  `userName`, `userId`, `projectName` and `projectId`.
+- **Disk** adds `source_file` and `target_device` to VM.
+- **NIC** adds `source_bridge` and `target_device` to VM.
+- **RBD disk** includes `host`, `domain`, `instanceName`, `instanceId`,
+  `projectName`, `projectId`, `target_device`, `pool` and `image`.
+- **RBD scan** includes `host`. YAML mode adds `ceph_cluster` to both
+  **RBD scan** and **RBD disk**. Routing errors remain host-wide.
+
+| Metric | Type | Labels | What it measures |
+| --- | --- | --- | --- |
+| `libvirt_exporter_build_info` | Gauge | `version`, `revision`, `go_version` | Always 1. Labels identify the build. |
+| `libvirt_exporter_scrape_duration_seconds` | Gauge | None | Seconds spent collecting libvirt metrics. |
+| `libvirt_exporter_scrape_success` | Gauge | None | 1 for a complete libvirt scrape, 0 for a partial or failed scrape. |
+| `libvirt_exporter_scrape_errors` | Gauge | None | Failed operations in this scrape, excluding recovered batch failures. |
+| `libvirt_up` | Gauge | Host | 1 when the exporter reads the libvirt hostname. Absent if that step fails. |
+| `libvirt_domains_number` | Gauge | Host | Number of domains listed by libvirt. |
+| `libvirt_domain_state_code` | Gauge | VM + `stateDesc` | Numeric libvirt state and its description. |
+| `libvirt_domain_info_virtual_cpus` | Gauge | VM | Number of virtual CPUs. |
+| `libvirt_domain_info_cpu_time_seconds_total` | Counter | VM | CPU seconds consumed across the domain. |
+| `libvirt_domain_vcpu_time_seconds_total` | Counter | VM + `vcpu` | Seconds spent running. |
+| `libvirt_domain_vcpu_wait_seconds_total` | Counter | VM + `vcpu` | Seconds the vCPU wanted to run while the host scheduled other work. |
+| `libvirt_domain_vcpu_delay_seconds_total` | Counter | VM + `vcpu` | Seconds spent waiting in the host run queue. |
+| `libvirt_domain_info_maximum_memory_bytes` | Gauge | VM | Maximum allowed domain memory in bytes. |
+| `libvirt_domain_info_memory_usage_bytes` | Gauge | VM | Current domain memory in bytes, including memory the guest may have free. |
+| `libvirt_domain_stat_memory_unused_bytes` | Gauge | VM | Free guest memory in bytes. |
+| `libvirt_domain_stat_memory_available_bytes` | Gauge | VM | Total memory available to the guest OS in bytes. |
+| `libvirt_domain_stat_memory_usable_bytes` | Gauge | VM | Memory the balloon can reclaim without forcing the guest to swap in bytes. |
+| `libvirt_domain_stat_memory_rss_bytes` | Gauge | VM | Resident memory of the domain process on the host in bytes. |
+| `libvirt_domain_stat_memory_disk_caches_bytes` | Gauge | VM | Reclaimable guest disk cache in bytes. |
+| `libvirt_domain_stat_memory_swap_in_bytes_total` | Counter | VM | Bytes read from guest swap. |
+| `libvirt_domain_stat_memory_swap_in_bytes` | Gauge | VM | Legacy gauge for the same cumulative value. Use the `_total` counter for rates. |
+| `libvirt_domain_stat_memory_swap_out_bytes_total` | Counter | VM | Bytes written to guest swap. |
+| `libvirt_domain_stat_memory_swap_out_bytes` | Gauge | VM | Legacy gauge for the same cumulative value. Use the `_total` counter for rates. |
+| `libvirt_domain_block_stats_read_bytes_total` | Counter | Disk | Bytes read from the disk. |
+| `libvirt_domain_block_stats_read_requests_total` | Counter | Disk | Read requests. |
+| `libvirt_domain_block_stats_write_bytes_total` | Counter | Disk | Bytes written to the disk. |
+| `libvirt_domain_block_stats_write_requests_total` | Counter | Disk | Write requests. |
+| `libvirt_domain_rbd_used_bytes` | Gauge | RBD disk | Storage allocated to the image including snapshots, before replication. Taken from `used_size` in `rbd du --merge-snapshots`. |
+| `libvirt_domain_rbd_provisioned_bytes` | Gauge | RBD disk | Logical capacity presented by the image. The exporter checks that `provisioned_size` from `rbd du` matches `size` from `rbd info`. |
+| `libvirt_domain_rbd_snapshot_count` | Gauge | RBD disk | Number of snapshots reported by `rbd info` for this image. Their storage is already included in `used_bytes`. |
+| `libvirt_domain_rbd_collector_disks` | Gauge | RBD scan | Active RBD disks discovered before pool and fast-diff filtering. Includes successful, skipped and failed attachments. In YAML mode only disks routed to this cluster count. |
+| `libvirt_domain_rbd_collector_skipped` | Gauge | RBD scan | Disks excluded by the pool allowlist, an unsupported source name, missing `fast-diff` or nonempty image flags. The exporter skips expensive full scans. |
+| `libvirt_domain_rbd_collector_errors` | Gauge | RBD scan | Failed queries, including authentication errors, timeouts and inconsistent image data. Each failed attachment counts once even if repeated logs are suppressed. Zero errors can mean every disk was skipped. |
+| `libvirt_domain_rbd_last_update_timestamp_seconds` | Gauge | RBD scan | When the scan finished, even if every query failed. Absent before the first scan completes. Check errors and skips alongside this timestamp. |
+| `libvirt_domain_rbd_routing_errors` | Gauge | Host | Host-wide count of disks with missing, unknown or conflicting monitor endpoints on the current scrape. YAML mode only. These disks never enter a cluster scan. |
+| `libvirt_domain_interface_stats_receive_bytes_total` | Counter | NIC | Received bytes. |
+| `libvirt_domain_interface_stats_receive_packets_total` | Counter | NIC | Received packets. |
+| `libvirt_domain_interface_stats_receive_errors_total` | Counter | NIC | Receive errors. |
+| `libvirt_domain_interface_stats_receive_drops_total` | Counter | NIC | Receive drops. |
+| `libvirt_domain_interface_stats_transmit_bytes_total` | Counter | NIC | Transmitted bytes. |
+| `libvirt_domain_interface_stats_transmit_packets_total` | Counter | NIC | Transmitted packets. |
+| `libvirt_domain_interface_stats_transmit_errors_total` | Counter | NIC | Transmit errors. |
+| `libvirt_domain_interface_stats_transmit_drops_total` | Counter | NIC | Transmit drops. |
+
 ### RBD metrics
 
 All eight `libvirt_domain_rbd_*` metrics are **gauges**. Read them directly
@@ -252,12 +308,6 @@ errors are computed on every scrape.
 #### Disk usage and capacity
 
 Each active VM disk attachment with a successful query produces three samples.
-
-| Metric | Unit | What it measures |
-| --- | --- | --- |
-| `libvirt_domain_rbd_used_bytes` | Bytes | Storage allocated to the image including snapshots, before replication. Taken from `used_size` in `rbd du --merge-snapshots`. |
-| `libvirt_domain_rbd_provisioned_bytes` | Bytes | Logical capacity presented by the image. The exporter checks that `provisioned_size` from `rbd du` matches `size` from `rbd info`. |
-| `libvirt_domain_rbd_snapshot_count` | Snapshots | Number of snapshots reported by `rbd info` for this image. Their storage is already included in `used_bytes`. |
 
 For example, a 100 GiB image using 35 GiB in Ceph has a 35% allocation
 ratio. Retained snapshots can push this ratio above 100%. Use guest
@@ -276,17 +326,9 @@ scan. They can also be absent while the first scan is running.
 
 #### Collection health and freshness
 
-The first four gauges below describe the last completed scan on a compute,
-separately for each cluster in YAML mode. A shared image attached to two
+The collector counts and update timestamp describe the last completed scan
+on a compute, separately for each cluster in YAML mode. A shared image attached to two
 VMs counts as two attachments.
-
-| Metric | Unit | How to interpret it |
-| --- | --- | --- |
-| `libvirt_domain_rbd_collector_disks` | Attachments | Active RBD disks discovered before pool and fast-diff filtering. Includes successful, skipped and failed attachments. In YAML mode only disks routed to this cluster count. |
-| `libvirt_domain_rbd_collector_skipped` | Attachments | Disks excluded by the pool allowlist, an unsupported source name, missing `fast-diff` or nonempty image flags. The exporter skips expensive full scans. |
-| `libvirt_domain_rbd_collector_errors` | Attachments | Failed queries, including authentication errors, timeouts and inconsistent image data. Each failed attachment counts once even if repeated logs are suppressed. Zero errors can mean every disk was skipped. |
-| `libvirt_domain_rbd_last_update_timestamp_seconds` | Unix seconds | When the scan finished, even if every query failed. Absent before the first scan completes. Check errors and skips alongside this timestamp. |
-| `libvirt_domain_rbd_routing_errors` | Attachments | Host-wide count of disks with missing, unknown or conflicting monitor endpoints on the current scrape. YAML mode only. These disks never enter a cluster scan. |
 
 For example, 12 discovered attachments, 2 skipped and 1 failed yield
 **9 successfully queried attachments**. Leave routing errors out of
@@ -308,10 +350,7 @@ time() - libvirt_domain_rbd_last_update_timestamp_seconds
 
 See [RBD metric labels and PromQL examples](docs/ceph-rbd.md#rbd-metric-labels)
 for the meaning of each label and which metrics support it.
-The three disk gauges use `host`, `domain`, `instanceId`, `instanceName`,
-`projectId`, `projectName`, `target_device`, `pool` and `image`. The other
-gauges use `host`. YAML mode adds `ceph_cluster` to every RBD series except
-the host-level routing error count. When moving from a node_exporter textfile collector,
+When moving from a node_exporter textfile collector,
 verify the new series first, then switch dashboard and alert job selectors
 to the libvirt exporter and retire the old collector. To count a shared
 image once per cluster, select one job and group by cluster, pool and image.
@@ -321,32 +360,6 @@ sum by (ceph_cluster, pool) (
   max by (ceph_cluster, pool, image) (libvirt_domain_rbd_used_bytes{job="libvirt"})
 )
 ```
-
-
-## metrics
-For Ceph disk usage, snapshots and collection health, see [RBD metrics](#rbd-metrics).
-
-Name | Label |Description
----------|---------|-------------
-up|"host"|scraping libvirt's metrics state
-domains_number|"host"|get number of domains
-domain_state_code|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "stateDesc", "host"|code of the domain state,include state description
-maximum_memory_bytes|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "host"|Maximum allowed memory of the domain, in bytes
-memory_usage_bytes|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "host"|Memory usage of the domain, in bytes
-virtual_cpus|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "host"|Number of virtual CPUs for the domain
-cpu_time_seconds_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "host"|Amount of CPU time used by the domain, in seconds
-read_bytes_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "source_file", "target_device", "host"|Number of bytes read from a block device, in bytes
-read_requests_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "source_file", "target_device", "host"|Number of read requests from a block device
-write_bytes_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "source_file", "target_device", "host"|Number of bytes written from a block device, in bytes
-write_requests_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "source_file", "target_device", "host"|Number of write requests from a block device
-receive_bytes_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "source_bridge", "target_device", "host"|Number of bytes received on a network interface, in bytes
-receive_packets_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "source_bridge", "target_device", "host"|Number of packets received on a network interface
-receive_errors_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "source_bridge", "target_device", "host"|Number of packet receive errors on a network interface
-receive_drops_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "source_bridge", "target_device", "host"|Number of packet receive drops on a network interface
-transmit_bytes_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "source_bridge", "target_device", "host"|Number of bytes transmitted on a network interface, in bytes
-transmit_packets_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "source_bridge", "target_device", "host"|Number of packets transmitted on a network interface
-transmit_errors_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "source_bridge", "target_device", "host"|Number of packet transmit errors on a network interface
-transmit_drops_total|"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "source_bridge", "target_device", "host"|Number of packet transmit drops on a network interface
 
 
 ## Example
