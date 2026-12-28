@@ -120,7 +120,7 @@ for keyring permissions, registry images and manual deployment.
   For example, `--docker --runtime podman` runs the exporter with Docker
   and queries a Kolla daemon in Podman. Override `--container nova_libvirt`
   or `--socket /run/libvirt/libvirt-sock-ro` for different names.
-- Check [Kolla ID ownership](docs/ceph-rbd.md#on-the-compute-host) before
+- Check [Kolla ID ownership](docs/ceph-rbd.md#2-select-the-service-account) before
   installing. Both IDs must be recognized by libvirt. For remapped
   namespaces verify the mapping yourself. Use `--uid N --gid N` together
   for an explicit pair. Docker passes that pair directly. Use `--user NAME`
@@ -130,7 +130,7 @@ for keyring permissions, registry images and manual deployment.
   Docker mounts the dedicated /etc/libvirt-exporter tree read-only when
   either config flag is present. Keep all referenced files there and
   exclude unrelated secrets.
-- Rerun [`--systemd`](docs/ceph-rbd.md#install-or-upgrade-with-systemd)
+- Rerun [`--systemd`](docs/ceph-rbd.md#upgrade-an-existing-systemd-service)
   to upgrade the binary under /opt. The script preserves the existing
   unit and its arguments, saves a backup and restores it if startup or
   health checks fail. Omit config flags to inherit the unit's settings.
@@ -196,16 +196,14 @@ Allow at least two scrapes after upgrading before switching rate queries.
 
 ## Optional Ceph RBD collector
 
-Run one exporter per compute. Follow the [shared Ceph preparation](docs/ceph-rbd.md#shared-preparation),
-then choose [systemd](docs/ceph-rbd.md#option-a-systemd) or
-[Docker](docs/ceph-rbd.md#option-b-docker). Both serve the same endpoint.
-If your registry already has a Ceph-enabled image, follow the
-[pull instructions](docs/ceph-rbd.md#b1-pull-an-existing-image) to skip the source build.
+Run one exporter per compute. Choose [upgrade an existing service](docs/ceph-rbd.md#upgrade-an-existing-systemd-service),
+[install on the host](docs/ceph-rbd.md#option-a-systemd) or
+[deploy with Docker](docs/ceph-rbd.md#option-b-docker). Each path includes its own checks.
 
 The Docker `ceph` target defaults to Squid (19.x). Choose `reef`,
 `squid` or `tentacle` with `--build-arg CEPH_RELEASE=...`. Optionally
 pin the client with `--build-arg CEPH_VERSION=19.2.3`. See
-[Ceph image builds](docs/ceph-rbd.md#b2-build-the-ceph-image-from-source)
+[Ceph image builds](docs/ceph-rbd.md#1-select-and-check-one-image)
 for package versions and examples. The default scratch image remains
 libvirt-only.
 

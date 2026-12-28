@@ -13,7 +13,7 @@ automatically detect Kolla UID/GID and support `--check-only` with
 `--ceph-config`. Docker uses a local image and systemd uses a host binary.
 Explicit numeric overrides now require both `--uid` and `--gid`.
 
-Rerun `install.sh --systemd` for a [binary upgrade](docs/ceph-rbd.md#install-or-upgrade-with-systemd).
+Rerun `install.sh --systemd` for a [binary upgrade](docs/ceph-rbd.md#upgrade-an-existing-systemd-service).
 It checks the candidate with the current unit arguments, preserves the
 unit and restores the previous binary if restart or verification fails.
 The Docker installer still requires manual replacement of existing containers.
@@ -119,4 +119,4 @@ amd64 and arm64 archives and DEB, RPM and APK packages. CI covers Go
 1.26 and 1.27. The non-root Docker `ceph` target now defaults to Squid
 (19.x). To retain Reef (18.x), build with `--build-arg CEPH_RELEASE=reef`.
 Tentacle (20.x) is also available. Optionally pin `CEPH_VERSION` to a
-published client or package version. See the [build examples](docs/ceph-rbd.md#b2-build-the-ceph-image-from-source).
+published client or package version. See the [build examples](docs/ceph-rbd.md#1-select-and-check-one-image).
