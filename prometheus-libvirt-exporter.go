@@ -1,17 +1,16 @@
 package main
 
 import (
-	"encoding/xml"
 	"flag"
 	"fmt"
-	"net"
+	"html"
 	"net/http"
 	"time"
 
 	"github.com/digitalocean/go-libvirt"
+	"github.com/nguyenhuukhoi/prometheus-libvirt-exporter/libvirt_schema"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"github.com/nguyenhuukhoi/prometheus-libvirt-exporter/libvirt_schema"
 	"go.uber.org/zap"
 )
 
@@ -165,7 +164,7 @@ var (
 		libvirt_schema.DOMAIN_NOSTATE:     "no state",
 		libvirt_schema.DOMAIN_RUNNING:     "the domain is running",
 		libvirt_schema.DOMAIN_BLOCKED:     "the domain is blocked on resource",
-		libvirt_schema.DOMAIN_PAUSED:      "the domain is paused by user",
+		libvirt_schema.DOMAIN_PAUSED:      "the domain is paused",
 		libvirt_schema.DOMAIN_SHUTDOWN:    "the domain is being shut down",
 		libvirt_schema.DOMAIN_SHUTOFF:     "the domain is shut off",
 		libvirt_schema.DOMAIN_CRASHED:     "the domain is crashed",
@@ -173,8 +172,6 @@ var (
 		libvirt_schema.DOMAIN_LAST:        "this enum value will increase over time as new events are added to the libvirt API",
 	}
 )
-
-type collectFunc func(ch chan<- prometheus.Metric, l *libvirt.Libvirt, domain domainMeta, promLabels []string) (err error)
 
 const domainMemoryStatsMax = 16
 
@@ -207,275 +204,6 @@ func NewLibvirtExporter(uri string, driver libvirt.ConnectURI) (*LibvirtExporter
 		uri:    uri,
 		driver: driver,
 	}, nil
-}
-
-// DomainFromLibvirt retrives all domains from the libvirt socket and enriches them with some meta information.
-func DomainsFromLibvirt(l *libvirt.Libvirt) ([]domainMeta, error) {
-	domains, _, err := l.ConnectListAllDomains(1, 0)
-	if err != nil {
-		logger.Error("failed to load domain", zap.Error(err))
-		return nil, err
-	}
-
-	lvDomains := make([]domainMeta, len(domains))
-	for idx, domain := range domains {
-		xmlDesc, err := l.DomainGetXMLDesc(domain, 0)
-		if err != nil {
-			logger.Error("failed to DomainGetXMLDesc", zap.Error(err))
-			return nil, err
-		}
-		var libvirtSchema libvirt_schema.Domain
-		if err = xml.Unmarshal([]byte(xmlDesc), &libvirtSchema); err != nil {
-			logger.Error("failed to Unmarshal domains", zap.Error(err))
-			return nil, err
-		}
-
-		lvDomains[idx].libvirtDomain = domain
-		lvDomains[idx].libvirtSchema = libvirtSchema
-
-		lvDomains[idx].domainName = domain.Name
-		lvDomains[idx].instanceName = libvirtSchema.Metadata.NovaInstance.Name
-		lvDomains[idx].instanceId = libvirtSchema.UUID
-		lvDomains[idx].flavorName = libvirtSchema.Metadata.NovaInstance.Flavor.FlavorName
-
-		lvDomains[idx].userName = libvirtSchema.Metadata.NovaInstance.Owner.User.UserName
-		lvDomains[idx].userId = libvirtSchema.Metadata.NovaInstance.Owner.User.UserId
-
-		lvDomains[idx].projectName = libvirtSchema.Metadata.NovaInstance.Owner.Project.ProjectName
-		lvDomains[idx].projectId = libvirtSchema.Metadata.NovaInstance.Owner.Project.ProjectId
-	}
-
-	return lvDomains, nil
-}
-
-// Collect scrapes Prometheus metrics from libvirt.
-func (e *LibvirtExporter) Collect(ch chan<- prometheus.Metric) {
-	e.collect(ch)
-}
-
-// CollectFromLibvirt obtains Prometheus metrics from all domains in a
-// libvirt setup.
-func CollectFromLibvirt(ch chan<- prometheus.Metric, uri string, driver libvirt.ConnectURI) (err error) {
-	return (&LibvirtExporter{uri: uri, driver: driver}).collect(ch)
-}
-
-func (e *LibvirtExporter) collect(ch chan<- prometheus.Metric) (err error) {
-	var conn net.Conn
-	if conn, err = net.DialTimeout("unix", e.uri, 5*time.Second); err != nil {
-		logger.Error("failed to dial libvirt", zap.Error(err))
-		return err
-	}
-	defer conn.Close()
-
-	l := libvirt.New(conn)
-	if err = l.ConnectToURI(e.driver); err != nil {
-		logger.Error("failed to connect", zap.Error(err))
-		return err
-	}
-
-	defer l.Disconnect()
-
-	var host string
-	if host, err = l.ConnectGetHostname(); err != nil {
-		logger.Error("failed to get hostname", zap.Error(err))
-		return err
-	}
-
-	ch <- prometheus.MustNewConstMetric(
-		libvirtUpDesc,
-		prometheus.GaugeValue,
-		1.0,
-		host)
-
-	domains, err := DomainsFromLibvirt(l)
-	if err == nil && e.rbd != nil {
-		e.rbd.collect(ch, host, domains)
-	}
-
-	domainNumber := len(domains)
-	ch <- prometheus.MustNewConstMetric(
-		libvirtDomainNumbers,
-		prometheus.GaugeValue,
-		float64(domainNumber),
-		host)
-
-	for _, domain := range domains {
-		if err = CollectDomain(ch, l, domain); err != nil {
-			logger.Error("failed to Collect domains", zap.Error(err))
-			return err
-		}
-	}
-	return nil
-}
-
-// CollectDomain extracts Prometheus metrics from a libvirt domain.
-func CollectDomain(ch chan<- prometheus.Metric, l *libvirt.Libvirt, domain domainMeta) (err error) {
-	var host string
-	if host, err = l.ConnectGetHostname(); err != nil {
-		logger.Error("failed to get hostname", zap.Error(err))
-		return err
-	}
-
-	var rState uint8
-	var rvirCpu uint16
-	var rmaxmem, rmemory, rcputime uint64
-	if rState, rmaxmem, rmemory, rvirCpu, rcputime, err = l.DomainGetInfo(domain.libvirtDomain); err != nil {
-		logger.Error("failed to get domainInfo", zap.Error(err))
-		return err
-	}
-
-	promLabels := []string{
-		domain.domainName,
-		domain.instanceName,
-		domain.instanceId,
-		domain.flavorName,
-		domain.userName,
-		domain.userId,
-		domain.projectName,
-		domain.projectId,
-		host}
-
-	ch <- prometheus.MustNewConstMetric(libvirtDomainState, prometheus.GaugeValue, float64(rState), append(promLabels, domainState[libvirt_schema.DomainState(rState)])...)
-
-	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoMaxMemDesc, prometheus.GaugeValue, float64(rmaxmem)*1024, promLabels...)
-	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoMemoryDesc, prometheus.GaugeValue, float64(rmemory)*1024, promLabels...)
-	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoNrVirtCpuDesc, prometheus.GaugeValue, float64(rvirCpu), promLabels...)
-	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoCpuTimeDesc, prometheus.CounterValue, float64(rcputime)/1e9, promLabels...)
-
-	var isActive int32
-	if isActive, err = l.DomainIsActive(domain.libvirtDomain); err != nil {
-		logger.Error("failed to get active status of domain", zap.String("domain", domain.domainName), zap.Error(err))
-		return err
-	}
-	if isActive != 1 {
-		logger.Info("domain is not active", zap.String("domain", domain.domainName))
-		return nil
-	}
-
-	for _, collectFunc := range []collectFunc{CollectDomainBlockDeviceInfo, CollectDomainNetworkInfo, CollectDomainDomainStatInfo, CollectDomainVcpuStats} {
-		if err = collectFunc(ch, l, domain, promLabels); err != nil {
-			logger.Warn("failed to collect some domain info", zap.Error(err))
-		}
-	}
-
-	return nil
-}
-
-func CollectDomainBlockDeviceInfo(ch chan<- prometheus.Metric, l *libvirt.Libvirt, domain domainMeta, promLabels []string) (err error) {
-	// Report block device statistics.
-	for _, disk := range domain.libvirtSchema.Devices.Disks {
-		if disk.Device == "cdrom" || disk.Device == "fd" {
-			continue
-		}
-
-		var rRdReq, rRdBytes, rWrReq, rWrBytes int64
-		if rRdReq, rRdBytes, rWrReq, rWrBytes, _, err = l.DomainBlockStats(domain.libvirtDomain, disk.Target.Device); err != nil {
-			logger.Warn("failed to get DomainBlockStats", zap.Error(err))
-			return err
-		}
-
-		promDiskLabels := append(promLabels, disk.Source.File, disk.Target.Device)
-		ch <- prometheus.MustNewConstMetric(
-			libvirtDomainBlockRdBytesDesc,
-			prometheus.CounterValue,
-			float64(rRdBytes),
-			promDiskLabels...)
-
-		ch <- prometheus.MustNewConstMetric(
-			libvirtDomainBlockRdReqDesc,
-			prometheus.CounterValue,
-			float64(rRdReq),
-			promDiskLabels...)
-
-		ch <- prometheus.MustNewConstMetric(
-			libvirtDomainBlockWrBytesDesc,
-			prometheus.CounterValue,
-			float64(rWrBytes),
-			promDiskLabels...)
-
-		ch <- prometheus.MustNewConstMetric(
-			libvirtDomainBlockWrReqDesc,
-			prometheus.CounterValue,
-			float64(rWrReq),
-			promDiskLabels...)
-
-	}
-	return
-}
-
-func CollectDomainNetworkInfo(ch chan<- prometheus.Metric, l *libvirt.Libvirt, domain domainMeta, promLabels []string) (err error) {
-	// Report network interface statistics.
-	for _, iface := range domain.libvirtSchema.Devices.Interfaces {
-		if iface.Target.Device == "" {
-			continue
-		}
-		var rRxBytes, rRxPackets, rRxErrs, rRxDrop, rTxBytes, rTxPackets, rTxErrs, rTxDrop int64
-		if rRxBytes, rRxPackets, rRxErrs, rRxDrop, rTxBytes, rTxPackets, rTxErrs, rTxDrop, err = l.DomainInterfaceStats(domain.libvirtDomain, iface.Target.Device); err != nil {
-			logger.Warn("failed to get DomainInterfaceStats", zap.Error(err))
-			return err
-		}
-
-		promInterfaceLabels := append(promLabels, iface.Source.Bridge, iface.Target.Device)
-		ch <- prometheus.MustNewConstMetric(
-			libvirtDomainInterfaceRxBytesDesc,
-			prometheus.CounterValue,
-			float64(rRxBytes),
-			promInterfaceLabels...)
-
-		ch <- prometheus.MustNewConstMetric(
-			libvirtDomainInterfaceRxPacketsDesc,
-			prometheus.CounterValue,
-			float64(rRxPackets),
-			promInterfaceLabels...)
-
-		ch <- prometheus.MustNewConstMetric(
-			libvirtDomainInterfaceRxErrsDesc,
-			prometheus.CounterValue,
-			float64(rRxErrs),
-			promInterfaceLabels...)
-
-		ch <- prometheus.MustNewConstMetric(
-			libvirtDomainInterfaceRxDropDesc,
-			prometheus.CounterValue,
-			float64(rRxDrop),
-			promInterfaceLabels...)
-
-		ch <- prometheus.MustNewConstMetric(
-			libvirtDomainInterfaceTxBytesDesc,
-			prometheus.CounterValue,
-			float64(rTxBytes),
-			promInterfaceLabels...)
-
-		ch <- prometheus.MustNewConstMetric(
-			libvirtDomainInterfaceTxPacketsDesc,
-			prometheus.CounterValue,
-			float64(rTxPackets),
-			promInterfaceLabels...)
-
-		ch <- prometheus.MustNewConstMetric(
-			libvirtDomainInterfaceTxErrsDesc,
-			prometheus.CounterValue,
-			float64(rTxErrs),
-			promInterfaceLabels...)
-
-		ch <- prometheus.MustNewConstMetric(
-			libvirtDomainInterfaceTxDropDesc,
-			prometheus.CounterValue,
-			float64(rTxDrop),
-			promInterfaceLabels...)
-	}
-	return
-}
-
-func CollectDomainDomainStatInfo(ch chan<- prometheus.Metric, l *libvirt.Libvirt, domain domainMeta, promLabels []string) (err error) {
-	//collect stat info
-	var rStats []libvirt.DomainMemoryStat
-	if rStats, err = l.DomainMemoryStats(domain.libvirtDomain, domainMemoryStatsMax, 0); err != nil {
-		logger.Warn("failed to get domainstat", zap.Error(err))
-		return err
-	}
-	emitMemoryStats(ch, rStats, promLabels)
-	return nil
 }
 
 func emitMemoryStats(ch chan<- prometheus.Metric, stats []libvirt.DomainMemoryStat, promLabels []string) {
@@ -525,6 +253,9 @@ func emitMemoryStats(ch chan<- prometheus.Metric, stats []libvirt.DomainMemorySt
 
 // Describe returns metadata for all Prometheus metrics that may be exported.
 func (e *LibvirtExporter) Describe(ch chan<- *prometheus.Desc) {
+	for _, desc := range healthDescriptors {
+		ch <- desc
+	}
 	ch <- libvirtUpDesc
 	ch <- libvirtDomainNumbers
 
@@ -598,18 +329,19 @@ func main() {
 	}
 	prometheus.MustRegister(exporter)
 
-	http.Handle(*metricsPath, promhttp.Handler())
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	http.Handle("GET "+*metricsPath, promhttp.Handler())
+	http.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`
 			<html>
 			<head><title>Libvirt Exporter</title></head>
 			<body>
 			<h1>Libvirt Exporter</h1>
-			<p><a href='` + *metricsPath + `'>Metrics</a></p>
+			<p><a href='` + html.EscapeString(*metricsPath) + `'>Metrics</a></p>
 			</body>
 			</html>`))
 	})
-	if err = http.ListenAndServe(*listenAddress, nil); err != nil {
-		logger.Error("unexpected server shutdown", zap.Error(err))
+	server := &http.Server{Addr: *listenAddress, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second}
+	if err = server.ListenAndServe(); err != nil {
+		logger.Fatal("unexpected server shutdown", zap.Error(err))
 	}
 }

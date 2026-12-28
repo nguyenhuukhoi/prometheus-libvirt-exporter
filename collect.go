@@ -1,0 +1,202 @@
+package main
+
+import (
+	_ "embed"
+	"encoding/xml"
+	"fmt"
+	"net"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/digitalocean/go-libvirt"
+	"github.com/prometheus/client_golang/prometheus"
+	"go.uber.org/zap"
+
+	"github.com/nguyenhuukhoi/prometheus-libvirt-exporter/libvirt_schema"
+)
+
+// The release build supplies the revision. Keep the version available to go build too.
+var revision = "unknown"
+
+//go:embed VERSION
+var rawVersion string
+var version = strings.TrimSpace(rawVersion)
+
+var (
+	buildInfo         = prometheus.NewDesc("libvirt_exporter_build_info", "Exporter release, source revision and Go toolchain.", []string{"version", "revision", "go_version"}, nil)
+	durationDesc      = prometheus.NewDesc("libvirt_exporter_scrape_duration_seconds", "Time spent gathering libvirt metrics.", nil, nil)
+	successDesc       = prometheus.NewDesc("libvirt_exporter_scrape_success", "One when the libvirt scrape completed without errors.", nil, nil)
+	errorsDesc        = prometheus.NewDesc("libvirt_exporter_scrape_errors", "Failed libvirt operations in this scrape.", nil, nil)
+	healthDescriptors = []*prometheus.Desc{buildInfo, durationDesc, successDesc, errorsDesc}
+)
+
+type domainClient interface {
+	ConnectListAllDomains(int32, libvirt.ConnectListAllDomainsFlags) ([]libvirt.Domain, uint32, error)
+	DomainGetXMLDesc(libvirt.Domain, libvirt.DomainXMLFlags) (string, error)
+	DomainGetInfo(libvirt.Domain) (uint8, uint64, uint64, uint16, uint64, error)
+	ConnectGetAllDomainStats([]libvirt.Domain, uint32, uint32) ([]libvirt.DomainStatsRecord, error)
+	DomainMemoryStats(libvirt.Domain, uint32, uint32) ([]libvirt.DomainMemoryStat, error)
+	DomainBlockStats(libvirt.Domain, string) (int64, int64, int64, int64, int64, error)
+	DomainInterfaceStats(libvirt.Domain, string) (int64, int64, int64, int64, int64, int64, int64, int64, error)
+}
+
+func (e *LibvirtExporter) Collect(ch chan<- prometheus.Metric) {
+	start := time.Now()
+	failures, err := e.scrape(ch)
+	if err != nil {
+		failures++
+		logger.Error("libvirt scrape failed", zap.Error(err))
+	}
+	success := 0.
+	if failures == 0 {
+		success = 1
+	}
+	ch <- prometheus.MustNewConstMetric(buildInfo, prometheus.GaugeValue, 1, version, revision, runtime.Version())
+	ch <- prometheus.MustNewConstMetric(errorsDesc, prometheus.GaugeValue, float64(failures))
+	ch <- prometheus.MustNewConstMetric(successDesc, prometheus.GaugeValue, success)
+	ch <- prometheus.MustNewConstMetric(durationDesc, prometheus.GaugeValue, time.Since(start).Seconds())
+}
+
+func (e *LibvirtExporter) scrape(ch chan<- prometheus.Metric) (int, error) {
+	conn, err := net.DialTimeout("unix", e.uri, 5*time.Second)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+	if err = conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return 0, err
+	}
+	l := libvirt.New(conn)
+	if err = l.ConnectToURI(e.driver); err != nil {
+		return 0, err
+	}
+	defer l.Disconnect()
+	host, err := l.ConnectGetHostname()
+	if err != nil {
+		return 0, err
+	}
+	ch <- prometheus.MustNewConstMetric(libvirtUpDesc, prometheus.GaugeValue, 1, host)
+	return e.collectDomains(ch, l, host)
+}
+
+func readDomain(l domainClient, d libvirt.Domain) (domainMeta, error) {
+	raw, err := l.DomainGetXMLDesc(d, 0)
+	if err != nil {
+		return domainMeta{}, err
+	}
+	var schema libvirt_schema.Domain
+	if err = xml.Unmarshal([]byte(raw), &schema); err != nil {
+		return domainMeta{}, err
+	}
+	nova := schema.Metadata.NovaInstance
+	return domainMeta{domainName: d.Name, instanceName: nova.Name, instanceId: schema.UUID, flavorName: nova.Flavor.FlavorName,
+		userName: nova.Owner.User.UserName, userId: nova.Owner.User.UserId, projectName: nova.Owner.Project.ProjectName, projectId: nova.Owner.Project.ProjectId,
+		libvirtDomain: d, libvirtSchema: schema}, nil
+}
+
+func (e *LibvirtExporter) collectDomains(ch chan<- prometheus.Metric, l domainClient, host string) (int, error) {
+	domains, _, err := l.ConnectListAllDomains(1, 0)
+	if err != nil {
+		return 0, err
+	}
+	ch <- prometheus.MustNewConstMetric(libvirtDomainNumbers, prometheus.GaugeValue, float64(len(domains)), host)
+	var failures int
+	var metadata []domainMeta
+	// Match by UUID, not response order. A migration may change the set of active VMs.
+	const groups = uint32(libvirt.DomainStatsVCPU | libvirt.DomainStatsBlock | libvirt.DomainStatsInterface)
+	batch := make(map[libvirt.UUID][]libvirt.TypedParam)
+	if len(domains) > 0 {
+		records, err := l.ConnectGetAllDomainStats(nil, groups, uint32(libvirt.ConnectGetAllDomainsStatsActive))
+		if err != nil {
+			logger.Warn("batch stats unavailable, using individual RPCs", zap.Error(err))
+		} else {
+			for _, r := range records {
+				batch[r.Dom.UUID] = r.Params
+			}
+		}
+	}
+	for _, d := range domains {
+		m, err := readDomain(l, d)
+		if err != nil {
+			failures++
+			logger.Warn("domain metadata unavailable", zap.String("domain", d.Name), zap.Error(err))
+			continue
+		}
+		metadata = append(metadata, m)
+		failures += collectDomain(ch, l, host, m, batch[d.UUID])
+	}
+	if e.rbd != nil {
+		e.rbd.collect(ch, host, metadata)
+	}
+	return failures, nil
+}
+
+func collectDomain(ch chan<- prometheus.Metric, l domainClient, host string, m domainMeta, params []libvirt.TypedParam) int {
+	d := m.libvirtDomain
+	state, maxMem, mem, cpus, cpuTime, err := l.DomainGetInfo(d)
+	if err != nil {
+		logger.Warn("domain info unavailable", zap.String("domain", d.Name), zap.Error(err))
+		return 1
+	}
+	labels := []string{m.domainName, m.instanceName, m.instanceId, m.flavorName, m.userName, m.userId, m.projectName, m.projectId, host}
+	ch <- prometheus.MustNewConstMetric(libvirtDomainState, prometheus.GaugeValue, float64(state), append(labels, domainState[libvirt_schema.DomainState(state)])...)
+	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoMaxMemDesc, prometheus.GaugeValue, float64(maxMem)*1024, labels...)
+	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoMemoryDesc, prometheus.GaugeValue, float64(mem)*1024, labels...)
+	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoNrVirtCpuDesc, prometheus.GaugeValue, float64(cpus), labels...)
+	ch <- prometheus.MustNewConstMetric(libvirtDomainInfoCpuTimeDesc, prometheus.CounterValue, float64(cpuTime)/1e9, labels...)
+	if d.ID < 0 {
+		return 0
+	}
+	failures := 0
+	fail := func(op string, err error) { failures++; logger.Warn(op, zap.String("domain", d.Name), zap.Error(err)) }
+	if len(params) == 0 {
+		records, err := l.ConnectGetAllDomainStats([]libvirt.Domain{d}, uint32(libvirt.DomainStatsVCPU), 0)
+		if err != nil {
+			fail("vCPU stats unavailable", err)
+		} else if len(records) > 0 {
+			params = records[0].Params
+		}
+	}
+	emitVCPU(ch, params, labels)
+	stats, err := l.DomainMemoryStats(d, domainMemoryStatsMax, 0)
+	if err != nil {
+		fail("memory stats unavailable", err)
+	} else {
+		emitMemoryStats(ch, stats, labels)
+	}
+	devices := indexDevices(params)
+	for _, disk := range m.libvirtSchema.Devices.Disks {
+		target := disk.Target.Device
+		if target == "" || disk.Device == "cdrom" || disk.Device == "fd" {
+			continue
+		}
+		values, ok := devices.counters("block", target, blockFields)
+		if !ok {
+			rr, rb, wr, wb, _, err := l.DomainBlockStats(d, target)
+			if err != nil {
+				fail(fmt.Sprintf("block stats unavailable for %s", target), err)
+				continue
+			}
+			values = []int64{rr, rb, wr, wb}
+		}
+		emitDevice(ch, append(labels, disk.Source.File, target), blockFields, values)
+	}
+	for _, iface := range m.libvirtSchema.Devices.Interfaces {
+		target := iface.Target.Device
+		if target == "" {
+			continue
+		}
+		values, ok := devices.counters("net", target, netFields)
+		if !ok {
+			a, b, c, drops, tx, pkts, errs, txDrops, err := l.DomainInterfaceStats(d, target)
+			if err != nil {
+				fail(fmt.Sprintf("network stats unavailable for %s", target), err)
+				continue
+			}
+			values = []int64{a, b, c, drops, tx, pkts, errs, txDrops}
+		}
+		emitDevice(ch, append(labels, iface.Source.Bridge, target), netFields, values)
+	}
+	return failures
+}
