@@ -676,17 +676,18 @@ host. It detects Kolla's UID/GID, checks libvirt and Ceph access, mounts
 the socket and configuration, and starts the container. You still need
 the GID in step 3 to set file permissions.
 
-**Get the script.** If you built from source, stay in the repository
-directory and skip the download. If you pulled the image, replace
-`COMMIT_SHA` with the Git commit used to build it and download the script
-below. If you only have the image and cannot get the matching script,
-use [manual installation](#b4b-manual-installation).
+**Get the script.** If you built the image from source, stay in the
+repository directory and skip this download.
+
+If you pulled the image from a registry, run these commands on the compute
+to download the latest `install.sh` from the `feat/modernize-exporter` branch.
+Keep the same shell open for the next commands.
 
 ```bash
-revision='COMMIT_SHA'
-workdir=$(mktemp -d) && cd "$workdir" || exit 1
-curl -fsSL "https://raw.githubusercontent.com/nguyenhuukhoi/prometheus-libvirt-exporter/${revision}/install.sh" \
-  -o install.sh && chmod 0755 install.sh
+sudo mkdir -p /opt/prometheus-libvirt-exporter
+cd /opt/prometheus-libvirt-exporter || exit 1
+sudo curl -fsSL "https://raw.githubusercontent.com/nguyenhuukhoi/prometheus-libvirt-exporter/feat/modernize-exporter/install.sh" \
+  -o install.sh && sudo chmod 0755 install.sh
 ```
 
 **Check access.** Run this from the directory containing `install.sh`.
