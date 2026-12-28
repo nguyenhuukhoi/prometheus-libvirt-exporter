@@ -12,6 +12,9 @@ The exporter serves Prometheus metrics at `/metrics` on port 9000. It uses
 the read-only libvirt socket by default. Restrict network access to your
 monitoring system because labels include tenant names and identifiers.
 
+Read the [1.3.0 release notes](RELEASE_NOTES.md) before upgrading an
+existing systemd service or updating Prometheus targets.
+
 ## Build and run
 
 Use Go 1.26 or 1.27 on Linux. All dependencies are vendored.
