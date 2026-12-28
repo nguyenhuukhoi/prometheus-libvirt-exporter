@@ -25,10 +25,11 @@ alerts. Unattached volumes and powered-off VMs are outside this view.
 
 For either systemd or Docker, run this once on the machine where you
 will build the binary or image. If you build directly on the compute,
-run it there. Both options use the same branch and repository root.
+run it there. Replace `BRANCH_OR_TAG` with a branch or tag that includes
+the Ceph RBD collector and monitor discovery.
 
 ```sh
-git clone --branch feat/modernize-exporter --single-branch \
+git clone -b BRANCH_OR_TAG \
   https://github.com/nguyenhuukhoi/prometheus-libvirt-exporter.git
 cd prometheus-libvirt-exporter
 ```
@@ -210,12 +211,18 @@ for the compute's architecture. Transfer the resulting binary to the
 compute if using a separate build machine.
 
 ```sh
-go test -mod=vendor -race ./...
 CGO_ENABLED=0 go build -trimpath -mod=vendor \
   -ldflags="-s -w -X main.revision=$(git rev-parse --short HEAD)" \
   -o prometheus-libvirt-exporter .
-./prometheus-libvirt-exporter --version
 ```
+
+Optional checks on the build machine
+
+- `go test -mod=vendor -race ./...` runs the test suite with data race
+  detection. On Linux it requires cgo and a C compiler.
+- `./prometheus-libvirt-exporter --version` prints the version and embedded
+  Git revision, then exits. Compare the revision with `git rev-parse --short HEAD`
+  before installing. This check does not connect to libvirt or Ceph.
 
 ### Install on the compute OS
 
