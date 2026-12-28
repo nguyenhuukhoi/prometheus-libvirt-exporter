@@ -100,6 +100,8 @@ func readableFile(path string) error {
 func libvirtHint(err error) error {
 	msg := strings.ToLower(err.Error())
 	switch {
+	case strings.Contains(msg, "group record") || strings.Contains(msg, "unknown gid"):
+		return fmt.Errorf("%w (check primary GID mapping in the libvirt daemon's namespace)", err)
 	case strings.Contains(msg, "user record") || strings.Contains(msg, "unknown uid"):
 		return fmt.Errorf("%w (check UID mapping in the libvirt daemon's namespace)", err)
 	case errors.Is(err, os.ErrPermission):

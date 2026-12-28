@@ -55,55 +55,70 @@ fi
 Continue only if the socket check prints OK. This checks the file type
 only. Verify the exporter's access later with `libvirt_exporter_scrape_success`.
 
-**Kolla**. Check UID resolution before creating a user. Replace
-`docker` with `podman` if appropriate. These checks assume the host
-and container share the same UID namespace.
+**Kolla with Docker or Podman**. Read both the numeric UID and primary
+GID from the monitoring identity inside the libvirt container. Run this
+on each compute. Keep the values in the same shell for the next steps.
+The examples assume shared user namespaces. With user namespace remapping,
+verify the translated IDs and socket permissions separately.
 
 ```sh
-if id libvirt-exporter >/dev/null 2>&1; then
-  sudo docker exec nova_libvirt getent passwd "$(id -u libvirt-exporter)"
-fi
-monitor_uid=$(sudo docker exec nova_libvirt id -u prometheus) &&
-  getent passwd "$monitor_uid"
+exporter_user=$(sudo bash install.sh --print-container-user --runtime docker) || exit 1
+monitor_uid=${exporter_user%:*}
+monitor_gid=${exporter_user#*:}
+echo "$exporter_user"
+getent passwd "$monitor_uid" || echo "No host user found"
+getent group "$monitor_gid" || echo "No host group found"
 ```
 
-An empty first lookup with an existing host account can explain
-`Failed to find user record for uid`. The second lookup identifies
-who already owns the candidate UID on the host. Confirm the UID is
-appropriate for monitoring and unused before creating a new account.
-If the host account already has a different UID, preserve it and arrange
-a matching identity in the managed libvirt image or provision a separate
-monitoring account. Avoid editing a running container. The Linux account
-and the Ceph client ID are independent.
-
-For a **new Kolla account** with an approved, free UID only, run
+For Podman use `--runtime podman`. For a registry deployment without
+the script, obtain the same values directly from the running container.
 
 ```sh
-sudo useradd --system --uid "$monitor_uid" --user-group --no-create-home \
-  --shell /usr/sbin/nologin libvirt-exporter
+monitor_uid=$(sudo docker exec nova_libvirt id -u prometheus) || exit 1
+monitor_gid=$(sudo docker exec nova_libvirt id -g prometheus) || exit 1
+test "$monitor_uid" -gt 0 && test "$monitor_gid" -gt 0 || exit 1
+exporter_user="$monitor_uid:$monitor_gid"
+getent passwd "$monitor_uid" || echo "No host user found"
+getent group "$monitor_gid" || echo "No host group found"
 ```
 
-For **native libvirt only**, create the local account if missing.
+Confirm the IDs are appropriate for monitoring and that group access
+will not expose keyrings to unrelated users. Stop if either ID conflicts.
+Do not modify a running Kolla container or change existing host IDs.
+
+- **Kolla + Docker exporter**. Use `$exporter_user` directly. Skip host
+  account creation. The image default and arbitrary host IDs may be denied.
+- **Kolla + systemd exporter**. For a new account with **both IDs free**
+  and approved, run the following commands. Skip creation for an existing
+  account and check its IDs with `id libvirt-exporter`.
+
+```sh
+sudo groupadd --system --gid "$monitor_gid" libvirt-exporter &&
+  sudo useradd --system --uid "$monitor_uid" --gid "$monitor_gid" \
+    --no-create-home --shell /usr/sbin/nologin libvirt-exporter
+```
+
+**Native libvirt only**. Use a local account authorized for read-only access.
 
 ```sh
 id libvirt-exporter >/dev/null 2>&1 || sudo useradd --system --user-group --no-create-home \
   --shell /usr/sbin/nologin libvirt-exporter
+monitor_uid=$(id -u libvirt-exporter) || exit 1
+monitor_gid=$(id -g libvirt-exporter) || exit 1
+exporter_user="$monitor_uid:$monitor_gid"
 ```
 
-For both environments, confirm the account and create the directories.
-Use the actual monitoring group if it differs.
+**Both installation methods**. Create the configuration directories with
+the verified numeric group. For systemd, confirm the account has that group.
 
 ```sh
-id libvirt-exporter
-sudo install -d -o root -g libvirt-exporter -m 0750 \
+sudo install -d -o root -g "${monitor_gid:?set the monitoring GID first}" -m 0750 \
   /etc/libvirt-exporter /etc/libvirt-exporter/ceph
 ```
 
-Authorize this account for read-only libvirt monitoring. For Kolla with
-Polkit, ensure the numeric UID is recognized by `nova_libvirt` and has
-`org.libvirt.unix.monitor` permission. Check for UID conflicts before creating
-an account. Socket file permissions alone may be insufficient. The exporter
-does not need access to the Docker daemon.
+Verify read-only monitoring access (`org.libvirt.unix.monitor` with Polkit).
+The exporter itself needs no Docker daemon access. The Linux identity
+and Ceph client ID are independent.
 
 For Kolla, identify one active VM and inspect its disks. Substitute an
 actual domain name. These administrative checks apply to either option.
@@ -143,7 +158,7 @@ Ceph configuration to each compute. Keep keys out of Git and shell output.
 ### Configure each compute
 
 Use these paths on the compute for both installation methods. Set owner
-`root:libvirt-exporter` and mode `0640` on each file. A Docker deployment
+`root`, the verified monitoring group and mode `0640` on each file. A Docker deployment
 mounts this dedicated directory read-only at the same path.
 
 ```text
@@ -170,11 +185,10 @@ clusters:
 ```
 
 ```bash
-sudo chown root:libvirt-exporter /etc/libvirt-exporter/clusters.yml \
+sudo chown "root:${monitor_gid:?set the monitoring GID first}" /etc/libvirt-exporter/clusters.yml \
   /etc/libvirt-exporter/ceph/primary.{conf,client.libvirt-exporter.keyring}
 sudo chmod 0640 /etc/libvirt-exporter/clusters.yml \
   /etc/libvirt-exporter/ceph/primary.{conf,client.libvirt-exporter.keyring}
-sudo -u libvirt-exporter test -r /etc/libvirt-exporter/ceph/primary.client.libvirt-exporter.keyring
 ```
 
 ### Multiple Ceph clusters
@@ -434,7 +448,8 @@ sudo docker run --rm --network none --entrypoint ceph-conf "$image" --version
 
 ### Run the container on the compute
 
-Use the same shell so `$image` still points to the verified image.
+Use the same shell so `$image` still points to the verified image and
+`$exporter_user` contains the [pair resolved on this compute](#on-the-compute-host).
 No host Ceph packages are required. The process uses the
 same numeric UID and GID as the monitoring account. Mount only the socket
 and the dedicated exporter configuration. Preserve existing web flags and
@@ -447,7 +462,7 @@ cluster still needs verification with an eligible running VM.
 ```sh
 sudo docker run --rm --network host --read-only \
   --cap-drop ALL --security-opt no-new-privileges \
-  --user "$(id -u libvirt-exporter):$(id -g libvirt-exporter)" \
+  --user "${exporter_user:?resolve UID and GID first}" \
   --mount type=bind,src=/run/libvirt/libvirt-sock-ro,dst=/run/libvirt/libvirt-sock-ro,readonly \
   --mount type=bind,src=/etc/libvirt-exporter,dst=/etc/libvirt-exporter,readonly \
   "$image" --check-config --libvirt.uri=/run/libvirt/libvirt-sock-ro \
@@ -463,7 +478,7 @@ container before starting the replacement.
 sudo docker run -d --name prometheus-libvirt-exporter \
   --restart unless-stopped --network host --read-only \
   --cap-drop ALL --security-opt no-new-privileges \
-  --user "$(id -u libvirt-exporter):$(id -g libvirt-exporter)" \
+  --user "${exporter_user:?resolve UID and GID first}" \
   --mount type=bind,src=/run/libvirt/libvirt-sock-ro,dst=/run/libvirt/libvirt-sock-ro,readonly \
   --mount type=bind,src=/etc/libvirt-exporter,dst=/etc/libvirt-exporter,readonly \
   "$image" --web.listen-address=:9000 \
@@ -604,7 +619,9 @@ node_exporter metrics in place.
 
 ## Troubleshooting and rollback
 
-- **Libvirt access denied**. Check socket access and the service UID against
+- **Unknown UID or GID**. Compare both values with `docker exec nova_libvirt id prometheus`.
+  A valid UID alone can still produce `Failed to find group record for gid`.
+- **Libvirt access denied**. Check socket access and the service identity against
   the libvirt authorization policy. A container may need to be recreated
   if libvirt replaced the bind-mounted socket.
 - **No disk usage**. Check the cluster label, pool allowlist, fast-diff,

@@ -8,14 +8,17 @@ plain HTTP and collect libvirt metrics without Ceph.
 Use `--check-config` to test libvirt and optional Ceph and web settings
 as the service account before starting the exporter. The repository
 includes a [Linux installer](README.md#check-access-and-install-on-a-linux-compute)
-with a check-only mode and Kolla UID diagnostics.
+with a check-only mode and Kolla UID/GID diagnostics. Use
+`--print-container-user` to obtain the Docker or Podman user argument
+and `--use-kolla-ids` for a new systemd account after verifying both IDs.
+Explicit numeric overrides now require both `--uid` and `--gid`.
 
 ## Before upgrading
 
 | Check | Action |
 | --- | --- |
 | Systemd port | The packaged service moves from `9180` to `9000`. Update Prometheus and firewall rules together, or keep `--web.listen-address=:9180` in a systemd override. |
-| Service account | The packaged unit runs as an unprivileged dynamic user. Verify access to the read-only libvirt socket. On Kolla hosts that require a stable UID, follow the [service account instructions](README.md#build-and-run). |
+| Service account | The packaged unit runs as an unprivileged dynamic user. Verify access to the read-only libvirt socket. On Kolla hosts that require stable IDs, follow the [service account instructions](README.md#check-access-and-install-on-a-linux-compute). |
 | Dashboard filters | The paused domain's `stateDesc` now reads `the domain is paused`. Update filters that match the previous description exactly. Unsupported statistics may be absent. |
 | Log ingestion | The default format changes from JSON to logfmt. Set `--log.format=json` for JSON output and check field mappings in your log pipeline. |
 | HTTP timeouts | The header timeout remains 5 seconds. The new server drops the previous 10-second read, 45-second write and 60-second idle limits. Configure a reverse proxy if you rely on those limits. The libvirt socket still has a 30-second deadline after connection. |

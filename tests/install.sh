@@ -17,13 +17,15 @@ case ${0##*/} in
         [[ $RUNTIME == "${0##*/}" ]] || exit 1
         case "$1 $3" in
             inspect*) echo true ;;
-            "exec id") echo 42472 ;;
-            "exec getent") [[ $5 == 42472 ]] ;;
+            "exec id") if [[ $4 == -g ]]; then echo "${MON_GID-43000}"; else echo 42472; fi ;;
+            "exec getent") [[ $4:$5 == passwd:42472 || $4:$5 == group:43000 ]] ;;
         esac ;;
     id)
-        if [[ $1 == -g ]]; then echo 986; else echo "$TEST_UID"; fi ;;
-    getent) exit 2 ;;
-    useradd) exit 99 ;;
+        if [[ ${NEW:-} == yes && ! -e $LOG.created ]]; then exit 1; fi
+        if [[ $1 == -g ]]; then echo "$TEST_GID"; else echo "$TEST_UID"; fi ;;
+    getent) [[ $1:$2 == "${TAKEN:-}" ]] || exit 2; echo 'occupied:x' ;;
+    groupadd) [[ $* == '--system --gid 43000 libvirt-exporter' ]] ;;
+    useradd) [[ $* == *'--uid 42472 --gid 43000 libvirt-exporter' ]] && touch "$LOG.created" ;;
     runuser) shift 3; exec "$@" ;;
     ss) if [[ $2 == -ltnp ]]; then echo 'users:(("exporter",pid=123,fd=3))'; fi ;;
     systemctl)
@@ -35,24 +37,40 @@ case ${0##*/} in
 esac
 EOF
 chmod +x bin/mock
-for cmd in docker podman id getent useradd runuser ss systemctl curl; do ln -s mock "bin/$cmd"; done
+for cmd in docker podman id getent groupadd useradd runuser ss systemctl curl; do ln -s mock "bin/$cmd"; done
 cat > prometheus-libvirt-exporter <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$LOG"
-[[ $1 == --check-config && $TEST_UID == 42472 ]]
+[[ $1 == --check-config && $TEST_UID == 42472 && $TEST_GID == 43000 ]]
 EOF
-export TEST_UID=42472 HEALTH=1 RUNTIME=host
+export TEST_UID=42472 TEST_GID=43000 HEALTH=1 RUNTIME=host
 run_install() { bash install --socket "$tmp/libvirt-sock-ro" "$@"; }
 for RUNTIME in host docker podman; do
+    if [[ $RUNTIME == host ]]; then
+        if bash install --print-container-user; then exit 1; fi
+    else
+        [[ $(bash install --print-container-user --binary /missing) == 42472:43000 ]]
+        for gid in '' 0 bad 4294967295; do
+            if MON_GID=$gid bash install --print-container-user; then exit 1; fi
+        done
+    fi
     run_install --check-only --ceph-config /etc/clusters.yml --web-config /etc/web.yml > output
     grep -F "detected: $RUNTIME," output
     grep -Fq -- '--collector.ceph-rbd --ceph.config.file=/etc/clusters.yml --web.config.file=/etc/web.yml' "$LOG"
 done
 if TEST_UID=996 run_install --check-only > output 2>&1; then exit 1; fi
 grep -F 'Cannot resolve host UID 996' output
-if run_install --check-only --uid 996; then exit 1; fi
-if grep -E '^(useradd|systemctl) ' "$LOG"; then exit 1; fi
-run_install
+if TEST_GID=986 run_install --check-only > output 2>&1; then exit 1; fi
+grep -F 'Cannot resolve host GID 986' output
+if run_install --check-only --uid 996 --gid 43000; then exit 1; fi
+if TEST_GID=986 run_install --check-only --use-kolla-ids; then exit 1; fi
+if grep -E '^(groupadd|useradd|systemctl) ' "$LOG"; then exit 1; fi
+for taken in passwd:42472 group:43000; do
+    if NEW=yes TAKEN=$taken run_install --use-kolla-ids; then exit 1; fi
+done
+if grep -E '^(groupadd|useradd) ' "$LOG"; then exit 1; fi
+NEW=yes run_install --use-kolla-ids
+test -e "$LOG.created"
 grep -Fx 'User=libvirt-exporter' etc/systemd/system/prometheus-libvirt-exporter.service
 grep -Fx 'systemctl enable prometheus-libvirt-exporter' "$LOG"
 if run_install; then exit 1; fi

@@ -60,10 +60,10 @@ Prometheus target first. Check `systemctl cat prometheus-libvirt-exporter`
 for an older unit in /etc that may shadow the unit in /usr/lib.
 
 The systemd service uses an unprivileged identity. On Kolla, provision
-a static user named `libvirt-exporter` with a UID known to nova_libvirt
+a static user named `libvirt-exporter` with a UID and primary GID known to nova_libvirt
 and authorize only read-only monitoring (`org.libvirt.unix.monitor` for
 Polkit). Verify that the action exists on the host and that the same
-numeric UID is safe to use on both sides. A socket with mode 0777 can
+numeric IDs are safe to use on both sides. A socket with mode 0777 can
 still require authentication. Use a systemd drop-in with `DynamicUser=no`
 for a static account. Do not grant manage privileges or Docker access.
 
@@ -83,10 +83,28 @@ when using authentication or TLS. The script looks for a running
 `nova_libvirt` via Docker and Podman, then assumes native libvirt.
 Set `--runtime docker --container NAME`, `--runtime podman` or
 `--runtime host` explicitly if discovery is ambiguous. Use `--socket PATH`
-for a custom read-only socket ending in `-sock-ro`. Container UID lookup
+for a custom read-only socket ending in `-sock-ro`. Container UID/GID lookup
 is advisory, especially with user namespace remapping. The connection
 test runs as `libvirt-exporter` or the account specified by `--user`.
-See [Kolla UID checks](docs/ceph-rbd.md#on-the-compute-host) for missing accounts.
+See [Kolla identity checks](docs/ceph-rbd.md#on-the-compute-host) for missing accounts.
+
+**Docker exporter on Kolla**. The following command reads the UID and
+primary GID of `prometheus` inside `nova_libvirt`. It needs no host
+exporter account or local exporter binary. Use the same pair for the
+check and deployment. Verify the IDs are safe for any bind-mounted files
+and that both containers use the same ID mapping.
+
+```sh
+exporter_user=$(sudo bash install.sh --print-container-user --runtime docker) || exit 1
+echo "$exporter_user"
+sudo docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --user "${exporter_user:?missing UID and GID}" \
+  --mount type=bind,src=/run/libvirt/libvirt-sock-ro,dst=/run/libvirt/libvirt-sock-ro,readonly \
+  "${image:?set image to the exporter image}" --check-config --libvirt.uri=/run/libvirt/libvirt-sock-ro
+```
+
+For Ceph mounts and the full launch command see the
+[Docker guide](docs/ceph-rbd.md#run-the-container-on-the-compute).
 
 For a **new** host installation only, restrict port 9000 to trusted
 scrapers first. Omit `--check-only` to install with the same options.
@@ -97,9 +115,12 @@ sudo bash install.sh
 
 This installs a systemd service on the compute, even when libvirt runs
 in a container. Native installs can create a system account. Kolla
-requires an existing account or an explicitly verified `--uid` for a
-new one. The script never changes existing UIDs or authorization rules.
-New accounts remain if a check fails. Existing installations require
+requires an existing account or explicit approval to create one. After
+checking the detected IDs, run `sudo bash install.sh --use-kolla-ids` to
+use both values for a new host account and group. Alternatively pass
+`--uid NUMBER --gid NUMBER` together. Creation stops if either ID is
+taken. Existing accounts keep their IDs and authorization rules.
+New groups and accounts remain if a later step fails. Existing installations require
 manual upgrades. The installer checks the listener and plain HTTP
 scrape before enabling the service. With a web config, verify authenticated
 metrics separately. See [web configuration](docs/web-config.md).
