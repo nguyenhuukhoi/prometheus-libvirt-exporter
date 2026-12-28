@@ -23,7 +23,10 @@ alerts. Unattached volumes and powered-off VMs are outside this view.
 
 ### Clone the source on the build machine
 
-For either systemd or Docker, run this once on the machine where you
+If you already have a Ceph-enabled image in a registry, skip cloning
+and continue with [compute preparation](#on-the-compute-host).
+
+For a source build, run this once on the machine where you
 will build the binary or image. If you build directly on the compute,
 run it there. Replace `BRANCH_OR_TAG` with a branch or tag that includes
 the Ceph RBD collector and monitor discovery.
@@ -285,7 +288,24 @@ sudo journalctl -u prometheus-libvirt-exporter -n 20 --no-pager
 
 ## Option B (Docker)
 
-### Build the Ceph image
+Choose B1 or B2, then verify the image and start one container.
+
+### B1. Pull an existing image
+
+On the compute, replace the example registry, repository and tag with
+your published Ceph-enabled image. For a private registry, authenticate
+first with `sudo docker login registry.example.com` using your registry
+hostname. Use a versioned tag or a pinned digest for repeatable deployments.
+
+```sh
+image='registry.example.com/monitoring/prometheus-libvirt-exporter:VERSION-ceph'
+sudo docker pull "$image"
+```
+
+Continue with [image verification](#verify-the-image-on-the-compute).
+This path requires neither Git nor Go on the compute.
+
+### B2. Build the Ceph image from source
 
 Build from the [cloned repository](#clone-the-source-on-the-build-machine)
 on a Docker host. Use the `ceph` target
@@ -297,14 +317,25 @@ use `--network=host` during the build as shown here.
 image="libvirt-exporter:ceph-$(git rev-parse --short HEAD)"
 sudo docker build --network=host -f docker/Dockerfile --target ceph \
   --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
+```
+
+### Verify the image on the compute
+
+If you built elsewhere, transfer the image to the compute and set
+`image` to its local tag. For either option, run these checks before
+stopping any existing service. Confirm that the exporter and both Ceph
+tools report their versions.
+
+```sh
+sudo docker run --rm --network none "$image" --version
 sudo docker run --rm --network none --entrypoint rbd "$image" --version
 sudo docker run --rm --network none --entrypoint ceph-conf "$image" --version
 ```
 
 ### Run the container on the compute
 
-Make the built image available on the compute and set `image` to its tag
-in this shell. No host Ceph packages are required. The process uses the
+Use the same shell so `$image` still points to the verified image.
+No host Ceph packages are required. The process uses the
 same numeric UID and GID as the monitoring account. Mount only the socket
 and the dedicated exporter configuration. Preserve existing web flags and
 mount the corresponding certificates if required.

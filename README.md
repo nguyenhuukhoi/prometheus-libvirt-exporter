@@ -107,6 +107,8 @@ Allow at least two scrapes after upgrading before switching rate queries.
 Run one exporter per compute. Follow the [shared Ceph preparation](docs/ceph-rbd.md#shared-preparation),
 then choose [systemd](docs/ceph-rbd.md#option-a-systemd) or
 [Docker](docs/ceph-rbd.md#option-b-docker). Both serve the same endpoint.
+If your registry already has a Ceph-enabled image, follow the
+[pull instructions](docs/ceph-rbd.md#b1-pull-an-existing-image) to skip the source build.
 
 Build the whole Go package. Existing libvirt metrics are enabled as before.
 RBD collection is off by default and requires no guest agent. When enabled,
