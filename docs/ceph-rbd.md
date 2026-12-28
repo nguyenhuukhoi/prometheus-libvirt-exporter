@@ -21,6 +21,18 @@ alerts. Unattached volumes and powered-off VMs are outside this view.
 
 ## Shared preparation
 
+### Clone the source on the build machine
+
+For either systemd or Docker, run this once on the machine where you
+will build the binary or image. If you build directly on the compute,
+run it there. Both options use the same branch and repository root.
+
+```sh
+git clone --branch feat/modernize-exporter --single-branch \
+  https://github.com/nguyenhuukhoi/prometheus-libvirt-exporter.git
+cd prometheus-libvirt-exporter
+```
+
 ### On the compute host
 
 Check which service owns port 9000 before installing. Save the current
@@ -192,7 +204,8 @@ or `--ceph.config.file`. The examples below use YAML throughout.
 
 ### Build on Linux
 
-From the repository root with Go 1.26 or 1.27, build the whole package
+From the [cloned repository](#clone-the-source-on-the-build-machine)
+with Go 1.26 or 1.27, build the whole package
 for the compute's architecture. Transfer the resulting binary to the
 compute if using a separate build machine.
 
@@ -267,7 +280,8 @@ sudo journalctl -u prometheus-libvirt-exporter -n 20 --no-pager
 
 ### Build the Ceph image
 
-Build from the repository root on a Docker host. Use the `ceph` target
+Build from the [cloned repository](#clone-the-source-on-the-build-machine)
+on a Docker host. Use the `ceph` target
 to include both Ceph tools. The default scratch image supports libvirt
 only. With Kolla hosts where the default Docker bridge is disabled,
 use `--network=host` during the build as shown here.

@@ -17,11 +17,18 @@ existing systemd service or updating Prometheus targets.
 
 ## Build and run
 
-Use Go 1.26 or 1.27 on Linux. All dependencies are vendored.
+Use Git and Go 1.26 or 1.27 on Linux. All Go dependencies are vendored.
+Clone the branch containing the 1.3.0 changes and build from the repository root.
 
 ```sh
+git clone --branch feat/modernize-exporter --single-branch \
+  https://github.com/nguyenhuukhoi/prometheus-libvirt-exporter.git
+cd prometheus-libvirt-exporter
 go test -mod=vendor -race ./...
-go build -mod=vendor -trimpath -o prometheus-libvirt-exporter .
+CGO_ENABLED=0 go build -trimpath -mod=vendor \
+  -ldflags="-s -w -X main.revision=$(git rev-parse --short HEAD)" \
+  -o prometheus-libvirt-exporter .
+./prometheus-libvirt-exporter --version
 ./prometheus-libvirt-exporter --web.listen-address=127.0.0.1:9000
 ```
 
