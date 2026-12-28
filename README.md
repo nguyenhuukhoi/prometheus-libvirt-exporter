@@ -39,6 +39,13 @@ numeric UID is safe to use on both sides. A socket with mode 0777 can
 still require authentication. Use a systemd drop-in with `DynamicUser=no`
 for a static account. Do not grant manage privileges or Docker access.
 
+## Authentication and TLS
+
+Use [`--web.config.file`](docs/web-config.md) for the same exporter-toolkit
+web configuration used by Node Exporter. It covers the landing page and
+metrics, including a custom `--web.telemetry-path`. Without the flag, the
+existing HTTP endpoint remains available without authentication.
+
 ## Scrape health
 
 | Metric | Interpretation |

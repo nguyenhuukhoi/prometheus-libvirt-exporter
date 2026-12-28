@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"html"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/nguyenhuukhoi/prometheus-libvirt-exporter/libvirt_schema"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/prometheus/exporter-toolkit/web"
 	"go.uber.org/zap"
 )
 
@@ -310,6 +312,7 @@ func main() {
 
 	var (
 		listenAddress = flag.String("web.listen-address", ":9000", "Address to listen on for web interface and telemetry.")
+		webConfig     = flag.String("web.config.file", "", "Optional exporter-toolkit YAML file for TLS and authentication.")
 		metricsPath   = flag.String("web.telemetry-path", "/metrics", "Path under which to expose metrics.")
 		libvirtURI    = flag.String("libvirt.uri", "/var/run/libvirt/libvirt-sock-ro", "Libvirt URI from which to extract metrics.")
 		driver        = flag.String("libvirt.driver", string(libvirt.QEMUSystem), fmt.Sprintf("Available drivers: %s (Default), %s, %s and %s ", libvirt.QEMUSystem, libvirt.QEMUSession, libvirt.XenSystem, libvirt.TestDefault))
@@ -329,19 +332,28 @@ func main() {
 	}
 	prometheus.MustRegister(exporter)
 
-	http.Handle("GET "+*metricsPath, promhttp.Handler())
-	http.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+	server := newWebServer(*listenAddress, *metricsPath, promhttp.Handler())
+	if err = web.ListenAndServe(server, webFlags(server.Addr, *webConfig), slog.Default()); err != nil {
+		logger.Fatal("web server failed", zap.Error(err))
+	}
+}
+
+func webFlags(address, config string) *web.FlagConfig {
+	return &web.FlagConfig{WebListenAddresses: &[]string{address}, WebConfigFile: &config}
+}
+
+func newWebServer(address, metricsPath string, metrics http.Handler) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("GET "+metricsPath, metrics)
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`
 			<html>
 			<head><title>Libvirt Exporter</title></head>
 			<body>
 			<h1>Libvirt Exporter</h1>
-			<p><a href='` + html.EscapeString(*metricsPath) + `'>Metrics</a></p>
+			<p><a href='` + html.EscapeString(metricsPath) + `'>Metrics</a></p>
 			</body>
 			</html>`))
 	})
-	server := &http.Server{Addr: *listenAddress, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second}
-	if err = server.ListenAndServe(); err != nil {
-		logger.Fatal("unexpected server shutdown", zap.Error(err))
-	}
+	return &http.Server{Addr: address, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second}
 }
