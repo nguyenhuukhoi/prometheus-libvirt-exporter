@@ -38,6 +38,20 @@ By default, this exporter listens on TCP port 9000,Path '/metrics',to expose met
 
 ./prometheus-libvirt-exporter -h
 
+## Guest swap rates
+
+Use the cumulative byte counters for swap throughput in bytes per second.
+
+```promql
+rate(libvirt_domain_stat_memory_swap_in_bytes_total[5m])
+rate(libvirt_domain_stat_memory_swap_out_bytes_total[5m])
+```
+
+Both counters use the existing domain labels. The legacy gauges ending
+in `_bytes` remain available for older dashboards. Select one metric per
+direction to avoid double counting. A missing guest statistic is omitted.
+Allow at least two scrapes after upgrading before switching rate queries.
+
 ## Optional Ceph RBD collector
 
 See the [Ceph RBD setup guide](docs/ceph-rbd.md) for Kolla-Ansible,

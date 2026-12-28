@@ -46,16 +46,22 @@ var (
 		"Memory usage of the domain, in bytes.",
 		[]string{"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "host"},
 		nil)
+	swapLabels                                  = []string{"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "host"}
+	libvirtDomainStatMemorySwapInBytesTotalDesc = prometheus.NewDesc(
+		prometheus.BuildFQName("libvirt", "domain_stat", "memory_swap_in_bytes_total"),
+		"Total bytes read from swap space by the guest.", swapLabels, nil)
+	libvirtDomainStatMemorySwapOutBytesTotalDesc = prometheus.NewDesc(
+		prometheus.BuildFQName("libvirt", "domain_stat", "memory_swap_out_bytes_total"),
+		"Total bytes written to swap space by the guest.", swapLabels, nil)
+	// Keep the original gauges for dashboards using the legacy names.
 	libvirtDomainStatMemorySwapInBytesDesc = prometheus.NewDesc(
 		prometheus.BuildFQName("libvirt", "domain_stat", "memory_swap_in_bytes"),
 		"Memory swap in of domain(the total amount of data read from swap space), in bytes.",
-		[]string{"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "host"},
-		nil)
+		swapLabels, nil)
 	libvirtDomainStatMemorySwapOutBytesDesc = prometheus.NewDesc(
 		prometheus.BuildFQName("libvirt", "domain_stat", "memory_swap_out_bytes"),
 		"Memory swap out of the domain(the total amount of memory written out to swap space), in bytes.",
-		[]string{"domain", "instanceName", "instanceId", "flavorName", "userName", "userId", "projectName", "projectId", "host"},
-		nil)
+		swapLabels, nil)
 	libvirtDomainStatMemoryUnusedBytesDesc = prometheus.NewDesc(
 		prometheus.BuildFQName("libvirt", "domain_stat", "memory_unused_bytes"),
 		"Memory unused of the domain, in bytes.",
@@ -468,20 +474,21 @@ func CollectDomainDomainStatInfo(ch chan<- prometheus.Metric, l *libvirt.Libvirt
 		logger.Warn("failed to get domainstat", zap.Error(err))
 		return err
 	}
-	for _, stat := range rStats {
+	emitMemoryStats(ch, rStats, promLabels)
+	return nil
+}
+
+func emitMemoryStats(ch chan<- prometheus.Metric, stats []libvirt.DomainMemoryStat, promLabels []string) {
+	for _, stat := range stats {
 		switch stat.Tag {
 		case int32(libvirt.DomainMemoryStatSwapIn):
-			ch <- prometheus.MustNewConstMetric(
-				libvirtDomainStatMemorySwapInBytesDesc,
-				prometheus.GaugeValue,
-				float64(stat.Val)*1024,
-				promLabels...)
+			value := float64(stat.Val) * 1024
+			ch <- prometheus.MustNewConstMetric(libvirtDomainStatMemorySwapInBytesTotalDesc, prometheus.CounterValue, value, promLabels...)
+			ch <- prometheus.MustNewConstMetric(libvirtDomainStatMemorySwapInBytesDesc, prometheus.GaugeValue, value, promLabels...)
 		case int32(libvirt.DomainMemoryStatSwapOut):
-			ch <- prometheus.MustNewConstMetric(
-				libvirtDomainStatMemorySwapOutBytesDesc,
-				prometheus.GaugeValue,
-				float64(stat.Val)*1024,
-				promLabels...)
+			value := float64(stat.Val) * 1024
+			ch <- prometheus.MustNewConstMetric(libvirtDomainStatMemorySwapOutBytesTotalDesc, prometheus.CounterValue, value, promLabels...)
+			ch <- prometheus.MustNewConstMetric(libvirtDomainStatMemorySwapOutBytesDesc, prometheus.GaugeValue, value, promLabels...)
 		case int32(libvirt.DomainMemoryStatUnused):
 			ch <- prometheus.MustNewConstMetric(
 				libvirtDomainStatMemoryUnusedBytesDesc,
@@ -514,7 +521,6 @@ func CollectDomainDomainStatInfo(ch chan<- prometheus.Metric, l *libvirt.Libvirt
 				promLabels...)
 		}
 	}
-	return
 }
 
 // Describe returns metadata for all Prometheus metrics that may be exported.
@@ -546,6 +552,8 @@ func (e *LibvirtExporter) Describe(ch chan<- *prometheus.Desc) {
 	ch <- libvirtDomainInterfaceTxDropDesc
 
 	//domain mem stat
+	ch <- libvirtDomainStatMemorySwapInBytesTotalDesc
+	ch <- libvirtDomainStatMemorySwapOutBytesTotalDesc
 	ch <- libvirtDomainStatMemorySwapInBytesDesc
 	ch <- libvirtDomainStatMemorySwapOutBytesDesc
 	ch <- libvirtDomainStatMemoryUnusedBytesDesc
