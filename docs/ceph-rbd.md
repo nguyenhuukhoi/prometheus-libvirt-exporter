@@ -441,11 +441,18 @@ image='registry.example.com/monitoring/prometheus-libvirt-exporter:VERSION-ceph'
 sudo docker pull "$image"
 ```
 
-For the scripted install, copy the matching `install.sh` to the compute
-and change into its directory. If you only have the image, use the
-manual Docker block in step 4.
+`docker pull` only downloads the image. It does not create a container
+or copy `install.sh` onto the compute.
+You can use the image without cloning the repository.
 
-If you pulled the image, go directly to B1c.
+**Next, skip B1b and run B1c.** Complete steps 2 and 3 in the same Bash
+session so you keep `$image` and the UID/GID variables. In step 4, choose
+one way to start the exporter.
+
+| What do you want to do? | Which commands should you run? |
+| --- | --- |
+| Use Docker directly or replace an existing container | **B4b**. Run `docker run` with the UID/GID from step 2. No script download is needed. |
+| Use a script to start a new container | **B4a**. Download `install.sh` on the compute. The script detects the Kolla UID/GID, checks access and runs Docker for you. |
 
 #### B1b. Build the Ceph image from source
 
@@ -660,7 +667,8 @@ YAML
 
 ### 4. Start or replace the container
 
-Choose **B4a** for a new container or **B4b** for replacement or manual setup.
+Choose **B4a** to install a new container with the script. For direct
+`docker run` commands or to replace a container, skip to **B4b**.
 After your chosen procedure, go to step 5.
 
 Run the check first. Continue only if it succeeds. The installer tests
@@ -672,8 +680,24 @@ only. Verify authenticated metrics yourself.
 
 #### B4a. New container with install.sh
 
-Run from the directory containing `install.sh`. The script uses host
-networking, a read-only socket and a read-only configuration mount.
+`install.sh` runs on the compute host, outside the container.
+
+- **If you built the image in B1b**, stay in the repository directory.
+  It already contains `install.sh`. Skip the download below.
+- **If you pulled the image in B1a** and need the script, download just that
+  file below. Replace `COMMIT_SHA` with the Git commit used to build your
+  image. Ask the image publisher for that commit if needed, or use B4b.
+
+```bash
+revision='COMMIT_SHA'
+workdir=$(mktemp -d) && cd "$workdir" || exit 1
+curl -fsSL "https://raw.githubusercontent.com/nguyenhuukhoi/prometheus-libvirt-exporter/${revision}/install.sh" \
+  -o install.sh && chmod 0755 install.sh
+```
+
+From the directory containing `install.sh`, check access before starting
+the container. The script uses host networking, a read-only socket and
+a read-only configuration mount.
 
 ```bash
 sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
