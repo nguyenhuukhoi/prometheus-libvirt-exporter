@@ -90,6 +90,10 @@ following steps. The shell variables hold numeric IDs, never Ceph secrets.
 
 #### A2a. Kolla with nova_libvirt
 
+Kolla 2026.1 [sets UID:GID `42472:42472` by default](https://github.com/openstack/kolla/blob/stable/2026.1/kolla/common/users.py#L264-L267)
+for `prometheus` inside `nova_libvirt`. Custom images can override either
+ID. Use the values reported below. `install.sh` detects them automatically.
+
 Use Docker below, or substitute Podman if it runs Nova. These examples
 assume shared user namespaces. Check translated IDs separately if remapped.
 
@@ -115,15 +119,14 @@ getent group "$monitor_gid" || {
 Example output on a compute where neither numeric ID resolves locally
 
 ```text
-Kolla prometheus UID:GID = 32001:32001
-No host user found for UID 32001
-No host group found for GID 32001
+Kolla prometheus UID:GID = 42472:42472
+No host user found for UID 42472
+No host group found for GID 42472
 ```
 
 **Both “No host” messages are expected on a fresh compute.** The first
 line confirms that Kolla resolved `prometheus`. The next two lines mean
 the host found no account with that UID and no group with that GID.
-The numbers are examples. Use the values returned on your compute.
 If either lookup prints an existing record, verify its owner and group
 members before granting access to Ceph keyrings. Stop if an unrelated
 account or group would gain access.
@@ -150,7 +153,7 @@ getent group libvirt-exporter || {
 | --- | --- |
 | Both names and both numeric IDs are available | Create the account and group below before the standalone check. |
 | The existing account has the same UID and primary GID as Kolla | Reuse it and skip creation. |
-| The account has different IDs, for example `901:902` while Kolla reports `32001:32001` | Skip account creation. Follow [Fix an existing Kolla account](#fix-an-existing-kolla-account) below. |
+| The account has different IDs, for example `901:902` while Kolla reports `42472:42472` | Skip account creation. Follow [Fix an existing Kolla account](#fix-an-existing-kolla-account) below. |
 | Only the group name exists, or another identity owns either ID | Resolve the conflict before creating the account. Do not reassign IDs or change an unrelated group. |
 
 Run these commands **only for the first row**.
@@ -511,6 +514,10 @@ following steps. The shell variables hold numeric IDs, never Ceph secrets.
 
 #### B2a. Kolla with nova_libvirt
 
+Kolla 2026.1 [sets UID:GID `42472:42472` by default](https://github.com/openstack/kolla/blob/stable/2026.1/kolla/common/users.py#L264-L267)
+for `prometheus` inside `nova_libvirt`. Custom images can override either
+ID. Use the values reported below. `install.sh` detects them automatically.
+
 Use Docker below, or substitute Podman if it runs Nova. These examples
 assume shared user namespaces. Check translated IDs separately if remapped.
 
@@ -536,20 +543,21 @@ getent group "$monitor_gid" || {
 Example output on a compute where neither numeric ID resolves locally
 
 ```text
-Kolla prometheus UID:GID = 32001:32001
-No host user found for UID 32001
-No host group found for GID 32001
+Kolla prometheus UID:GID = 42472:42472
+No host user found for UID 42472
+No host group found for GID 42472
 ```
 
 **Both “No host” messages are expected on a fresh compute.** The first
 line confirms that Kolla resolved `prometheus`. The next two lines mean
 the host found no account with that UID and no group with that GID.
-The numbers are examples. Use the values returned on your compute.
 If either lookup prints an existing record, verify its owner and group
 members before granting access to Ceph keyrings. Stop if an unrelated
 account or group would gain access.
 
-Use the detected pair directly. Docker requires no host exporter account.
+For manual installation, `--user "$exporter_user"` expands to
+`--user 42472:42472` with the default IDs. Docker requires no host
+exporter account.
 
 #### B2b. Native libvirt
 
@@ -1344,7 +1352,7 @@ systemctl show "$service" -p LoadState -p ActiveState -p User -p Group
 if sudo test -d "$cfg"; then sudo find "$cfg" -xdev -printf '%U:%G %m %p\n'; fi
 ```
 
-Example output starts with `Host 901:902 -> Kolla 32001:32001`. Use
+Example output starts with `Host 901:902 -> Kolla 42472:42472`. Use
 the detected numbers. Stop if the group is shared, another service uses
 the account, or the unit uses numeric IDs. Check for files outside
 `/etc/libvirt-exporter`, including TLS files, and named ACLs or policies
