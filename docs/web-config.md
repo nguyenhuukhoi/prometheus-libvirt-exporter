@@ -63,28 +63,23 @@ account, for example mode 0640 with a dedicated exporter group.
 Use a directory readable by the service and mount it read-only if using
 Docker. Confirm the account can also access the libvirt read-only socket.
 
-Try a separate loopback listener before changing the existing service.
+Add `--web.config.file=/etc/libvirt-exporter/web.yml` to the existing
+systemd or container command. Preserve the binary path, socket, port,
+telemetry path and collector flags. Coordinate the Prometheus changes
+below with the service restart or container replacement.
 
-```sh
-./prometheus-libvirt-exporter --web.listen-address=127.0.0.1:19028 \
-  --web.config.file=/etc/libvirt-exporter/web.yml
-```
-
-In a second shell, adapt the hostname and CA path. Expect 401 first and
+On the compute, adapt the hostname and CA path. Expect 401 first and
 200 with metrics after entering the password. Do not disable certificate
 verification.
 
 ```sh
-curl --cacert ca.crt --resolve compute01.example.org:19028:127.0.0.1 \
-  -sS -o /dev/null -w '%{http_code}\n' https://compute01.example.org:19028/metrics
-curl --cacert ca.crt --resolve compute01.example.org:19028:127.0.0.1 \
-  -fsS --user prometheus https://compute01.example.org:19028/metrics | grep '^libvirt_exporter_scrape_success'
+curl --cacert ca.crt --resolve compute01.example.org:9000:127.0.0.1 \
+  -sS -o /dev/null -w '%{http_code}\n' https://compute01.example.org:9000/metrics
+curl --cacert ca.crt --resolve compute01.example.org:9000:127.0.0.1 \
+  -fsS --user prometheus https://compute01.example.org:9000/metrics | grep '^libvirt_exporter_scrape_success'
 ```
 
-For the production listener, add `--web.config.file=/etc/libvirt-exporter/web.yml`
-to the service command. Preserve the existing binary path, socket, port,
-telemetry path and collector flags. Restart the service when changing
-the command or switching HTTP and HTTPS. For password rotation, write
+For password rotation, write
 a complete replacement file with the correct permissions and rename it
 atomically. Never truncate the live file. You can add a second user,
 switch Prometheus, verify the target, then remove the old user.

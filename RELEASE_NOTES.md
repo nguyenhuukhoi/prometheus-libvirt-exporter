@@ -90,8 +90,8 @@ rotation, certificates and Prometheus scrape settings.
 ## Rollout and rollback
 
 1. Save the current binary, service overrides and scrape configuration.
-   Test the new binary on a separate loopback port on one compute.
-2. Compare domain counts and metric labels with the existing target.
+   Record domain counts and labels before upgrading one compute.
+2. Replace the exporter on that compute and check the same target.
    Confirm `libvirt_exporter_scrape_success == 1`. If using RBD, wait
    for a refresh and verify a sample against Ceph.
 3. Switch the service and Prometheus target together. Check `up == 1`,

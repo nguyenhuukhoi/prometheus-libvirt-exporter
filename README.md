@@ -85,8 +85,9 @@ Allow at least two scrapes after upgrading before switching rate queries.
 
 ## Optional Ceph RBD collector
 
-See the [Ceph RBD setup guide](docs/ceph-rbd.md) for Kolla-Ansible,
-client permissions, systemd, PromQL, migration and troubleshooting.
+Run one exporter per compute. Follow the [shared Ceph preparation](docs/ceph-rbd.md#shared-preparation),
+then choose [systemd](docs/ceph-rbd.md#option-a-systemd) or
+[Docker](docs/ceph-rbd.md#option-b-docker). Both serve the same endpoint.
 
 Build the whole Go package. Existing libvirt metrics are enabled as before.
 RBD collection is off by default and requires no guest agent. When enabled,
