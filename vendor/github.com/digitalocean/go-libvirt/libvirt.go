@@ -26,12 +26,14 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/digitalocean/go-libvirt/internal/constants"
 	"github.com/digitalocean/go-libvirt/internal/event"
 	xdr "github.com/digitalocean/go-libvirt/internal/go-xdr/xdr2"
 	"github.com/digitalocean/go-libvirt/socket"
+	"github.com/digitalocean/go-libvirt/socket/dialers"
 )
 
 // ErrEventsNotSupported is returned by Events() if event streams
@@ -99,6 +101,116 @@ func (m DomainEventCallbackLifecycleMsg) GetCallbackID() int32 {
 	return m.CallbackID
 }
 
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackRebootMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackRtcChangeMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackWatchdogMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackIOErrorMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackIOErrorReasonMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackGraphicsMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackBlockJobMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackDiskChangeMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackTrayChangeMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackPmwakeupMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackPmsuspendMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackBalloonChangeMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackPmsuspendDiskMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackControlErrorMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackDeviceRemovedMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackTunableMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackDeviceAddedMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackAgentLifecycleMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackMigrationIterationMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackJobCompletedMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackDeviceRemovalFailedMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
+// GetCallbackID returns the callback ID.
+func (e *DomainEventCallbackMetadataChangeMsg) GetCallbackID() int32 {
+	return e.CallbackID
+}
+
 // qemuError represents a QEMU process error.
 type qemuError struct {
 	Error struct {
@@ -138,9 +250,7 @@ func (l *Libvirt) authenticate() error {
 	return nil
 }
 
-// ConnectToURI establishes communication with the specified libvirt driver
-// The underlying libvirt socket connection must be previously established.
-func (l *Libvirt) ConnectToURI(uri ConnectURI) error {
+func (l *Libvirt) initLibvirtComms(uri ConnectURI) error {
 	payload := struct {
 		Padding [3]byte
 		Name    string
@@ -169,8 +279,38 @@ func (l *Libvirt) ConnectToURI(uri ConnectURI) error {
 	return nil
 }
 
+// ConnectToURI establishes communication with the specified libvirt driver
+// The underlying libvirt socket connection will be created via the dialer.
+// Since the connection can be lost, the Disconnected function can be used
+// to monitor for a lost connection.
+func (l *Libvirt) ConnectToURI(uri ConnectURI) error {
+	err := l.socket.Connect()
+	if err != nil {
+		return err
+	}
+
+	// Start watching the underlying socket connection immediately.
+	// If we don't, and Libvirt goes away partway through initLibvirtComms,
+	// then the callbacks that initLibvirtComms has registered will never
+	// be closed, and therefore it will be stuck waiting for data from a
+	// channel that will never arrive.
+	go l.waitAndDisconnect()
+
+	err = l.initLibvirtComms(uri)
+	if err != nil {
+		l.socket.Disconnect()
+		return err
+	}
+
+	l.disconnected = make(chan struct{})
+
+	return nil
+}
+
 // Connect establishes communication with the libvirt server.
-// The underlying libvirt socket connection must be previously established.
+// The underlying libvirt socket connection will be created via the dialer.
+// Since the connection can be lost, the Disconnected function can be used
+// to monitor for a lost connection.
 func (l *Libvirt) Connect() error {
 	return l.ConnectToURI(QEMUSystem)
 }
@@ -182,7 +322,10 @@ func (l *Libvirt) Disconnect() error {
 	// before unsubscribing and deregistering the events and requests, to
 	// prevent new requests from racing.
 	_, err := l.request(constants.ProcConnectClose, constants.Program, nil)
-	if err != nil {
+
+	// syscall.EINVAL is returned by the socket pkg when things have already
+	// been disconnected.
+	if err != nil && err != syscall.EINVAL {
 		return err
 	}
 	err = l.socket.Disconnect()
@@ -199,6 +342,24 @@ func (l *Libvirt) Disconnect() error {
 	}
 
 	return err
+}
+
+// Disconnected allows callers to detect if the underlying connection
+// to libvirt has been closed. If the returned channel is closed, then
+// the connection to libvirt has been lost (or disconnected intentionally).
+func (l *Libvirt) Disconnected() <-chan struct{} {
+	return l.disconnected
+}
+
+// IsConnected indicates whether or not there is currently a connection to
+// libvirtd.
+func (l *Libvirt) IsConnected() bool {
+	select {
+	case <-l.Disconnected():
+		return false
+	default:
+		return true
+	}
 }
 
 // Domains returns a list of all domains managed by libvirt.
@@ -245,8 +406,8 @@ func (l *Libvirt) SubscribeQEMUEvents(ctx context.Context, dom string) (<-chan D
 	go func() {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		defer l.unsubscribeQEMUEvents(stream)
 		defer stream.Shutdown()
+		defer l.unsubscribeQEMUEvents(stream)
 		defer close(ch)
 
 		for {
@@ -656,11 +817,28 @@ func (l *Libvirt) waitAndDisconnect() {
 	// outstanding requests
 	l.deregisterAll()
 
+	select {
+	case <-l.disconnected:
+		// l.disconnected is already closed, i.e., Libvirt.ConnectToURI
+		// was unable to complete all phases of its connection and
+		// so this hadn't been assigned to an open channel yet (it
+		// is set to a closed channel in Libvirt.New*)
+		//
+		// Just return to avoid closing an already-closed channel.
+		return
+	default:
+		// if we make it here then reading from l.disconnected is blocking,
+		// which suggests that it is open and must be closed.
+	}
+
 	close(l.disconnected)
 }
 
-// New configures a new Libvirt RPC connection.
-func New(conn net.Conn) *Libvirt {
+// NewWithDialer configures a new Libvirt object that can be used to perform
+// RPCs via libvirt's socket.  The actual connection will not be established
+// until Connect is called.  The same Libvirt object may be used to re-connect
+// multiple times.
+func NewWithDialer(dialer socket.Dialer) *Libvirt {
 	l := &Libvirt{
 		s:            0,
 		disconnected: make(chan struct{}),
@@ -668,13 +846,45 @@ func New(conn net.Conn) *Libvirt {
 		events:       make(map[int32]*event.Stream),
 	}
 
-	// this starts the listening and routing
-	// TODO:  The connection and listen goroutine should be moved to the
-	//  Connect function, but this is going to impact the exported API, so
-	//  trying to do as much as possible before doing that.
-	l.socket = socket.New(conn, l)
+	l.socket = socket.New(dialer, l)
 
-	go l.waitAndDisconnect()
+	// we start with a closed channel since that indicates no connection
+	close(l.disconnected)
 
 	return l
+}
+
+// New configures a new Libvirt RPC connection.
+// This function only remains to retain backwards compatability.
+// When Libvirt's Connect function is called, the Dial will simply return the
+// connection passed in here and start a goroutine listening/reading from it.
+// If at any point the Disconnect function is called, any subsequent Connect
+// call will simply return an already closed connection.
+//
+// Deprecated: Please use NewWithDialer.
+func New(conn net.Conn) *Libvirt {
+	return NewWithDialer(dialers.NewAlreadyConnected(conn))
+}
+
+// NetworkUpdateCompat is a wrapper over NetworkUpdate which swaps `Command` and `Section` when needed.
+// This function must be used instead of NetworkUpdate to be sure that the
+// NetworkUpdate call works both with older and newer libvirtd connections.
+//
+// libvirt on-wire protocol had a bug for a long time where Command and Section
+// were reversed. It's been fixed in newer libvirt versions, and backported to
+// some older versions. This helper detects what argument order libvirtd expects
+// and makes the correct NetworkUpdate call.
+func (l *Libvirt) NetworkUpdateCompat(Net Network, Command NetworkUpdateCommand, Section NetworkUpdateSection, ParentIndex int32, XML string, Flags NetworkUpdateFlags) (err error) {
+	// This is defined in libvirt/src/libvirt_internal.h and thus not available in go-libvirt autogenerated code
+	const virDrvFeatureNetworkUpdateHasCorrectOrder = 16
+	hasCorrectOrder, err := l.ConnectSupportsFeature(virDrvFeatureNetworkUpdateHasCorrectOrder)
+	if err != nil {
+		return fmt.Errorf("failed to confirm argument order for NetworkUpdate: %w", err)
+	}
+
+	// https://gitlab.com/libvirt/libvirt/-/commit/b0f78d626a18bcecae3a4d165540ab88bfbfc9ee
+	if hasCorrectOrder == 0 {
+		return l.NetworkUpdate(Net, uint32(Section), uint32(Command), ParentIndex, XML, Flags)
+	}
+	return l.NetworkUpdate(Net, uint32(Command), uint32(Section), ParentIndex, XML, Flags)
 }
