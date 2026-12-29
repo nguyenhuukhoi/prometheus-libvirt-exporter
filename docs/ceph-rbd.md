@@ -497,20 +497,25 @@ sudo docker build --network=host -f docker/Dockerfile --target ceph \
 
 **With a proxy**
 
-Use this command when `apt-get` needs a proxy to download Ceph packages.
-If your current shell already exports the lowercase variables below,
-skip the three `export` lines. Otherwise replace the example proxy and
-include your internal registry in `no_proxy`.
+If your shell already exports `http_proxy`, `https_proxy` and `no_proxy`,
+skip the exports and run the build below. Otherwise set them in the same
+shell, replacing the example values with your own.
 
 ```bash
 export http_proxy='http://proxy.example.com:3128'
 export https_proxy='http://proxy.example.com:3128'
 export no_proxy='localhost,127.0.0.1,::1,registry.example.com'
+```
 
-release=squid
+**Build the image.** Each `--build-arg` below without a value reads the
+matching variable from your shell so `apt-get` can use the proxy.
+If you need `sudo`, replace `docker build` on the first command line with
+`sudo --preserve-env=http_proxy,https_proxy,no_proxy docker build`.
+
+```bash
+release=tentacle
 image="libvirt-exporter:$(git rev-parse --short HEAD)-$release"
-sudo --preserve-env=http_proxy,https_proxy,no_proxy \
-  docker build --network=host -f docker/Dockerfile --target ceph \
+docker build --network=host -f docker/Dockerfile --target ceph \
   --build-arg http_proxy \
   --build-arg https_proxy \
   --build-arg no_proxy \
@@ -526,8 +531,9 @@ If that also times out, check the [Docker daemon proxy](https://docs.docker.com/
 and network access. On a running Kolla compute, avoid restarting Docker
 just to build an image. You can build on another host instead.
 
-**For either build**, add `--build-arg CEPH_VERSION=19.2.3` alongside
-`CEPH_RELEASE=squid` to select a specific version. If building elsewhere,
+**For either build**, you can pin a version by adding
+`--build-arg CEPH_VERSION=20.2.0` for `tentacle` or
+`--build-arg CEPH_VERSION=19.2.3` for `squid`. If building elsewhere,
 transfer the image and matching `install.sh` to the compute and set `image`
 to the local tag there.
 
