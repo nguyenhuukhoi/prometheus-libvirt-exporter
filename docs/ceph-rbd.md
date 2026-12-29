@@ -90,6 +90,9 @@ following steps. The shell variables hold numeric IDs, never Ceph secrets.
 
 #### A2a. Kolla with nova_libvirt
 
+If the check reports `Action org.libvirt.unix.monitor is not registered`,
+follow [the Kolla Polkit check](#missing-libvirt-monitor-action-on-kolla).
+
 Kolla [sets UID:GID `42472:42472` by default](https://github.com/openstack/kolla/blob/master/kolla/common/users.py#L264-L267)
 for `prometheus` inside `nova_libvirt`. Custom images can override either
 ID. Use the values reported below. `install.sh` detects them automatically.
@@ -554,6 +557,9 @@ Choose **B2a** for Kolla or **B2b** for native libvirt. Keep this Bash session o
 following steps. The shell variables hold numeric IDs, never Ceph secrets.
 
 #### B2a. Kolla with nova_libvirt
+
+If the check reports `Action org.libvirt.unix.monitor is not registered`,
+follow [the Kolla Polkit check](#missing-libvirt-monitor-action-on-kolla).
 
 Kolla [sets UID:GID `42472:42472` by default](https://github.com/openstack/kolla/blob/master/kolla/common/users.py#L264-L267)
 for `prometheus` inside `nova_libvirt`. Custom images can override either
@@ -1286,6 +1292,84 @@ restore the saved container or launch the previous image with the original
 settings. To keep libvirt monitoring while disabling Ceph, remove both
 `--collector.ceph-rbd` and `--ceph.config.file`, then restart the chosen
 installation. Verify the same Prometheus target after rollback.
+
+### Missing libvirt monitor action on Kolla
+
+For `Action org.libvirt.unix.monitor is not registered`, run these checks
+on the compute host. Compare the two device and inode pairs to confirm
+that the host and `nova_libvirt` share the system bus socket.
+
+```bash
+stat -Lc '%d:%i' /run/dbus/system_bus_socket
+sudo docker exec nova_libvirt stat -Lc '%d:%i' /run/dbus/system_bus_socket
+pkaction | grep '^org\.libvirt\.unix\.'
+policy=/usr/share/polkit-1/actions/org.libvirt.unix.policy
+sudo docker exec nova_libvirt cat "$policy"
+```
+
+If the pairs differ, check which Polkit service handles libvirt requests.
+If the host already lists either action, review its existing policy first.
+In both cases, skip the copy below.
+
+**Review both actions before copying.** The file can register both
+[read-only monitoring and full management](https://libvirt.org/auth.html)
+on the host. If all three monitor defaults are `yes`, any user who can
+connect to the socket may gain read access. For exporter-only access,
+ask the administrator for a restricted monitor policy instead.
+
+Only if the socket matches, both actions are missing and the defaults are
+acceptable, copy the policy from the trusted Kolla container to the
+[host action directory](https://polkit.pages.freedesktop.org/polkit/polkit.8.html).
+
+```bash
+sudo test ! -e "$policy" && sudo docker cp "nova_libvirt:$policy" "$policy"
+pkaction --action-id org.libvirt.unix.monitor --verbose
+```
+
+Once the action appears, repeat the **step 4** access check. If the
+action exists but access is denied, check the caller's identity and
+authorization rules. Copying the file again will not resolve a denial.
+
+### Docker check reports rbd info exit status 5
+
+The check queries one eligible active image per cluster. The number alone
+does not identify the cause. Run the [RBD info command](https://docs.ceph.com/en/latest/man/8/rbd/)
+directly to see Ceph's error output. Keep diagnostics local and redact
+internal names, addresses and identifiers before sharing them.
+
+Use the Docker image and UID/GID from **steps 1–2**. For Kolla, list
+attached disks and select a `pool/image` belonging to the affected cluster.
+
+```bash
+sudo docker exec nova_libvirt virsh list
+sudo docker exec nova_libvirt virsh domblklist DOMAIN
+```
+
+Replace `DOMAIN` with a running domain name. Set the variables below from
+the matching YAML entry. Use the client ID without `client.`. For automatic
+monitor discovery the command reads the same config file. If the YAML
+specifies `monitors`, add `-m "$mon_host"` before `info` with the matching
+Ceph monitor list, including the protocol prefix for v2 endpoints.
+
+```bash
+conf=/etc/libvirt-exporter/ceph/primary.conf
+client=libvirt-exporter
+keyring=/etc/libvirt-exporter/ceph/primary.client.libvirt-exporter.keyring
+disk='volumes/volume-example'
+
+sudo docker run --rm --network host --read-only \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --user "${exporter_user:?run step 2 first}" \
+  --mount type=bind,src=/etc/libvirt-exporter,dst=/etc/libvirt-exporter,readonly \
+  --entrypoint rbd "${image:?select the Ceph image first}" \
+  --conf "$conf" --id "$client" --keyring "$keyring" \
+  info "$disk" --format json >/dev/null
+echo "exit=$?"
+```
+
+If the command succeeds, try another eligible image from the same cluster.
+If it fails, use the first Ceph error to distinguish monitor connectivity,
+authentication and image access problems before changing permissions.
 
 ### RBD query failed with info exit status 13
 
