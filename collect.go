@@ -60,11 +60,15 @@ func (e *LibvirtExporter) Collect(ch chan<- prometheus.Metric) {
 
 // Use the same transport, deadlines and authentication for checks and scrapes.
 func (e *LibvirtExporter) openLibvirt() (*libvirt.Libvirt, func(), error) {
-	conn, err := net.DialTimeout("unix", e.uri, 5*time.Second)
+	return e.connectLibvirt(5*time.Second, 30*time.Second)
+}
+
+func (e *LibvirtExporter) connectLibvirt(dialTimeout, requestTimeout time.Duration) (*libvirt.Libvirt, func(), error) {
+	conn, err := net.DialTimeout("unix", e.uri, dialTimeout)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+	if err = conn.SetDeadline(time.Now().Add(requestTimeout)); err != nil {
 		conn.Close()
 		return nil, nil, err
 	}

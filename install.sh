@@ -243,6 +243,8 @@ if [[ $mode == docker ]]; then
         --user "$uid:$gid" "${mounts[@]}")
     docker run --rm "${options[@]}" "$image_id" --check-config "${args[@]}"
     if [[ $check == yes ]]; then exit 0; fi
+    options+=(--env "LIBVIRT_HEALTH_SOCKET=$socket")
+    if [[ -n $web ]]; then options+=(--env LIBVIRT_HEALTH_MODE=tcp); fi
     cid=$(docker run -d --name "$name" "${options[@]}" "$image_id" "${args[@]}")
     for attempt in {1..10}; do
         pid=$(docker inspect --format '{{.State.Pid}}' "$cid") || break

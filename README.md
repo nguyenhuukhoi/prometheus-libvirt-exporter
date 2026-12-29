@@ -127,6 +127,12 @@ image first and pass `--image REPOSITORY:TAG`. The image must support
 sudo ./install.sh --docker
 ```
 
+Both Docker images include a [health check](docs/ceph-rbd.md#docker-health-check).
+Run `sudo docker ps` to see the status. Every 30 seconds the container
+checks the web listener and requests the hostname from libvirt. It never
+scrapes VM metrics or runs RBD commands. With `--web-config`, the installer
+uses a TCP connection for the web check.
+
 **Check access without starting a service.** Add `--check-only` to the
 command you chose. This runs the candidate binary or a temporary container
 without opening a port. If the mode needs a host account, create it first.

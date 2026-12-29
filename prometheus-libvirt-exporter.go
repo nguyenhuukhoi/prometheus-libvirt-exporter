@@ -312,6 +312,7 @@ func (e *LibvirtExporter) Describe(ch chan<- *prometheus.Desc) {
 func main() {
 	promversion.Version, promversion.Revision = version, revision
 	app := kingpin.New("prometheus-libvirt-exporter", "Export libvirt domain metrics for Prometheus.")
+	health := app.Flag("healthcheck", "Check the running web listener and libvirt connection, then exit.").Bool()
 	check := app.Flag("check-config", "Check web, libvirt and optional Ceph access, then exit without listening.").Bool()
 	uri := app.Flag("libvirt.uri", "Libvirt socket path.").Default("/var/run/libvirt/libvirt-sock-ro").String()
 	driver := app.Flag("libvirt.driver", "Libvirt connection driver.").Default(string(libvirt.QEMUSystem)).String()
@@ -330,6 +331,12 @@ func main() {
 			exporter, err := NewLibvirtExporter(*uri, libvirt.ConnectURI(*driver))
 			if err != nil {
 				return nil, err
+			}
+			if *health {
+				if *check {
+					return nil, fmt.Errorf("choose either --healthcheck or --check-config")
+				}
+				return nil, exporter.checkHealth()
 			}
 			if *check {
 				return nil, checkConfig(os.Stdout, exporter, *b.FlagConfig.WebConfigFile, *rbd)

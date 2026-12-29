@@ -1070,6 +1070,9 @@ sudo docker run --rm --network host --read-only \
 - `rbd info: exit status 5` — [run the query inside the image](#docker-check-reports-rbd-info-exit-status-5).
 - `exit status 13` — [check the keyring and pool permissions](#rbd-query-failed-with-info-exit-status-13).
 
+If you use TLS, Basic Auth, a different port or a different socket, check
+the [Docker health options](#docker-health-check) before starting the container.
+
 **Replacement only.** Skip to **Start the container** for a new install.
 [Back up any host files](#before-changing-an-existing-installation) before
 editing them. Check `sudo docker ps -a` first. The old container must be
@@ -1100,6 +1103,52 @@ sudo docker logs --tail 20 prometheus-libvirt-exporter
 ```
 
 ### 5. Verify Docker and RBD metrics
+
+#### Docker health check
+
+Both images run `--healthcheck` automatically. If your container uses an
+older image, [replace the container](#b4b-manual-installation) using a new image
+to get the check. Restarting the old container keeps its original settings.
+
+```sh
+sudo docker ps --filter name=prometheus-libvirt-exporter
+sudo docker inspect --format '{{if .State.Health}}{{range .State.Health.Log}}{{println .End .ExitCode .Output}}{{end}}{{else}}No health check configured{{end}}' prometheus-libvirt-exporter
+```
+
+The first command shows the current status. The second shows recent checks.
+Exit code `0` means success. On failure, read the message for the web or
+libvirt error.
+
+| Status | Meaning |
+| --- | --- |
+| `starting` | Docker is waiting for the first successful check or enough failures. |
+| `healthy` | The web check passed and libvirt returned the compute hostname. |
+| `unhealthy` | Three consecutive checks failed after startup. Docker keeps the container running. The next successful check restores `healthy`. |
+
+Docker checks every 30 seconds with a 10-second timeout and a 15-second
+startup grace period. The probe runs inside the container. It does not
+check whether a remote Prometheus server can reach the compute.
+
+**Manual Docker setup.** The commands above use the defaults. If you
+change the settings, add the matching options before `"$image"` in
+`docker run -d`. The probe runs separately from the exporter.
+
+| If you change | Add this Docker option |
+| --- | --- |
+| Web address or port | `--env LIBVIRT_HEALTH_ADDRESS=127.0.0.1:9105` using an address the exporter listens on |
+| Libvirt socket | `--env LIBVIRT_HEALTH_SOCKET=/run/libvirt/virtqemud-sock-ro` using the same path as `--libvirt.uri` inside the container |
+| Basic Auth, TLS or mTLS | `--env LIBVIRT_HEALTH_MODE=tcp` |
+
+By default the probe expects HTTP 200 and `OK` from
+`http://127.0.0.1:9000/-/healthy`. TCP mode only checks that the web port
+accepts a connection. It does not validate credentials or certificates.
+Both modes check libvirt. The installer sets the socket automatically and
+selects TCP mode when you pass `--web-config`.
+
+#### Verify VM and RBD collection
+
+The health check never requests `/metrics` or contacts Ceph. Verify
+collection separately even if Docker reports `healthy`.
 
 Run on the compute. For authenticated HTTPS use the configured URL, CA
 and credentials. The first scrape starts an asynchronous RBD scan.

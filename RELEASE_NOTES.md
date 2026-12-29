@@ -11,6 +11,11 @@ includes a [Linux installer](README.md#check-access-and-install-on-a-linux-compu
 with two deployment modes. Choose `--systemd` or `--docker`. Both
 automatically detect Kolla UID/GID and support `--check-only` with
 `--ceph-config`. Docker uses a local image and systemd uses a host binary.
+
+Both Docker images now include a [health check](docs/ceph-rbd.md#docker-health-check)
+for the web listener and libvirt. Recreate existing containers with the
+updated image. For manual deployments with TLS or Basic Auth, add
+`--env LIBVIRT_HEALTH_MODE=tcp` before the image name.
 Explicit numeric overrides now require both `--uid` and `--gid`.
 
 Ceph diagnostics now identify common CLI failures without printing raw

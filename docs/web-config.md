@@ -32,6 +32,12 @@ when the web server is available. These checks do not contact libvirt
 or Ceph. Check `libvirt_exporter_scrape_success` and
 [verify RBD collection](ceph-rbd.md#verify-collection) separately.
 
+For manual Docker deployments with authentication or TLS, add
+`--env LIBVIRT_HEALTH_MODE=tcp` before the image name in `docker run -d`.
+The [Docker health check](ceph-rbd.md#docker-health-check) then checks
+the listening port and libvirt without needing a password or certificate.
+`install.sh --docker --web-config FILE` sets this option automatically.
+
 The header read timeout remains 5 seconds. Bootstrap v0.21.0 does not set
 the previous 10 second read, 45 second write or 60 second idle timeouts.
 Set these limits at a reverse proxy if required. Restrict network access

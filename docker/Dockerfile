@@ -84,10 +84,12 @@ LABEL org.nguyenhuukhoi.libvirt-exporter.ceph-source="${CEPH_SOURCE}"
 COPY --from=build /exporter /usr/bin/prometheus-libvirt-exporter
 USER 65534:65534
 EXPOSE 9000
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD ["/usr/bin/prometheus-libvirt-exporter", "--healthcheck"]
 ENTRYPOINT ["/usr/bin/prometheus-libvirt-exporter"]
 
 FROM scratch AS default
 COPY --from=build /exporter /usr/bin/prometheus-libvirt-exporter
 USER 65534:65534
 EXPOSE 9000
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD ["/usr/bin/prometheus-libvirt-exporter", "--healthcheck"]
 ENTRYPOINT ["/usr/bin/prometheus-libvirt-exporter"]

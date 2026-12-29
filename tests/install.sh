@@ -156,9 +156,14 @@ for RUNTIME in host docker podman; do
     test "$(grep -Fc -- "--user $pair " "$LOG")" = 2
     grep -Fq 'sha256:checked --check-config' "$LOG"
     grep -Fq 'docker run -d --name prometheus-libvirt-exporter' "$LOG"
+    grep -Fq -- "--env LIBVIRT_HEALTH_SOCKET=$tmp/libvirt-sock-ro" "$LOG"
+    if grep -Fq 'LIBVIRT_HEALTH_MODE=tcp' "$LOG"; then exit 1; fi
     grep -Fx 'docker update --restart unless-stopped testcid' "$LOG"
     if grep -E '^(useradd|groupadd|systemctl) ' "$LOG"; then exit 1; fi
 done
+: > "$LOG"
+run_install --docker --web-config "$tmp/config/web.yml"
+grep -Fq -- '--env LIBVIRT_HEALTH_MODE=tcp' "$LOG"
 : > "$LOG"
 run_install --docker --check-only --ceph-config "$tmp/config/clusters.yml" --web-config "$tmp/config/web.yml"
 grep -Fq 'prometheus-libvirt-exporter:local-ceph' "$LOG"
