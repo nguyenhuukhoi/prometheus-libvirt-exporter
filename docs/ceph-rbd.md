@@ -475,6 +475,36 @@ client inside the image. They leave the Ceph cluster and host packages
 unchanged. Use one client release per image, including when monitoring
 multiple clusters.
 
+Choose **one** source. Use **Official Ceph** for an exact upstream version
+such as 20.2.5. Use **Distribution packages** for the default Debian or
+Ubuntu build.
+
+##### Official Ceph
+
+This example builds the exporter on the [official Ceph image](https://docs.ceph.com/en/latest/install/containers/)
+`quay.io/ceph/ceph:v20.2.5`. Enter the version without the leading `v`.
+Docker must be able to pull from Quay.io and Docker Hub. This path skips
+`apt-get` and uses the full Ceph image, which includes additional tools.
+
+```bash
+version=20.2.5
+image="libvirt-exporter:$(git rev-parse --short HEAD)-ceph-$version"
+sudo docker build --network=host -f docker/Dockerfile --target ceph \
+  --build-arg CEPH_SOURCE=official \
+  --build-arg CEPH_VERSION="$version" \
+  --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
+```
+
+The build checks the exact versions of `rbd`, `ceph-conf` and
+`ceph-authtool`. Omit `CEPH_RELEASE` unless you also want to verify
+the release name. **Continue to [B1c](#b1c-verify-the-image-from-either-source).**
+
+##### Distribution packages
+
+`CEPH_SOURCE=distro` is the default. If a successful package index
+update still reports `No ceph-common package`, check the listed versions
+or use [Official Ceph](#official-ceph) above.
+
 | `CEPH_RELEASE` | Client series | Runtime base | Tested client on linux/amd64 |
 | --- | --- | --- | --- |
 | `reef` | 18.x | [Debian 13](https://packages.debian.org/trixie/ceph-common) | 18.2.7 |
@@ -1606,7 +1636,11 @@ native libvirt if neither lookup succeeds.
 
 ### Ceph image versions
 
-To pin a specific client, pass the upstream version or the full package
+For `CEPH_SOURCE=official`, use an upstream image version such as
+`20.2.5` (the default for this source). With Task, run
+`CEPH_SOURCE=official CEPH_VERSION=20.2.5 task docker`.
+
+For `CEPH_SOURCE=distro`, pass the upstream version or the full package
 version. For example, `19.2.3` allows distribution updates to that patch
 release, while `19.2.3-0ubuntu0.24.04.3` selects one Ubuntu package build.
 The requested version must exist for the selected release and architecture.
@@ -1623,7 +1657,7 @@ With Task, use `CEPH_RELEASE=squid CEPH_VERSION=19.2.3 task docker`.
 The Ceph image tag for this command is `prometheus-libvirt-exporter:local-ceph`.
 Build arguments apply during the build only. For a registry deployment,
 pull a tag or digest containing the desired client. To check the exact
-installed package revision, run
+installed Debian or Ubuntu package revision in a distro image, run
 `sudo docker run --rm --network none --entrypoint dpkg-query "$image" -W ceph-common`.
 
 ### Multiple Ceph clusters

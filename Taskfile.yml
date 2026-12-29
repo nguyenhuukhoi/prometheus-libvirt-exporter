@@ -11,4 +11,4 @@ tasks:
   docker:
     cmds:
       - docker build -f docker/Dockerfile -t prometheus-libvirt-exporter:local .
-      - docker build -f docker/Dockerfile --target ceph --build-arg CEPH_RELEASE --build-arg CEPH_VERSION -t prometheus-libvirt-exporter:local-ceph .
+      - docker build -f docker/Dockerfile --target ceph --build-arg CEPH_SOURCE --build-arg CEPH_RELEASE --build-arg CEPH_VERSION -t prometheus-libvirt-exporter:local-ceph .

@@ -125,4 +125,7 @@ amd64 and arm64 archives and DEB, RPM and APK packages. CI covers Go
 1.26 and 1.27. The non-root Docker `ceph` target now defaults to Squid
 (19.x). To retain Reef (18.x), build with `--build-arg CEPH_RELEASE=reef`.
 Tentacle (20.x) is also available. Optionally pin `CEPH_VERSION` to a
-published client or package version. See the [build examples](docs/ceph-rbd.md#1-select-and-check-one-image).
+published client or package version. With `CEPH_SOURCE=official`, the
+exporter runs on the upstream Ceph image from Quay.io and verifies
+the requested client version (default 20.2.5). The default source remains
+`distro`. See the [build examples](docs/ceph-rbd.md#1-select-and-check-one-image).

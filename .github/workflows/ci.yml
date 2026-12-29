@@ -45,20 +45,33 @@ jobs:
       fail-fast: false
       matrix:
         release: [reef, squid, tentacle]
+        source: [distro]
+        include:
+          - release: tentacle
+            source: official
+            version: 20.2.5
     steps:
       - uses: actions/checkout@v5
       - name: Build and verify the Ceph client tools
         env:
           RELEASE: ${{ matrix.release }}
+          SOURCE: ${{ matrix.source }}
+          VERSION: ${{ matrix.version }}
         run: |
           args=()
-          if [[ "$RELEASE" != squid ]]; then
+          if [[ "$SOURCE" == official ]]; then
+            args+=(--build-arg CEPH_SOURCE=official --build-arg "CEPH_VERSION=$VERSION")
+          elif [[ "$RELEASE" != squid ]]; then
             args+=(--build-arg "CEPH_RELEASE=$RELEASE")
           fi
           docker build -f docker/Dockerfile --target ceph "${args[@]}" \
             --build-arg REVISION="$GITHUB_SHA" -t exporter:ceph .
           docker run --rm --network none exporter:ceph --version
-          for tool in rbd ceph-conf; do
-            docker run --rm --network none --read-only --entrypoint "$tool" \
-              exporter:ceph --version | grep -F " $RELEASE "
+          for tool in rbd ceph-conf ceph-authtool; do
+            actual=$(docker run --rm --network none --read-only --entrypoint "$tool" \
+              exporter:ceph --version)
+            grep -F " $RELEASE " <<< "$actual"
+            if [[ -n "$VERSION" ]]; then
+              grep -F "ceph version $VERSION " <<< "$actual"
+            fi
           done

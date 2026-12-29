@@ -202,7 +202,10 @@ Each path includes its own checks.
 
 The Docker `ceph` target defaults to Squid (19.x). Choose `reef`,
 `squid` or `tentacle` with `--build-arg CEPH_RELEASE=...`. Optionally
-pin the client with `--build-arg CEPH_VERSION=19.2.3`. See
+pin the client with `--build-arg CEPH_VERSION=19.2.3`. For an upstream
+version unavailable in the distro repositories, use
+`--build-arg CEPH_SOURCE=official --build-arg CEPH_VERSION=20.2.5`.
+See
 [Ceph image builds](docs/ceph-rbd.md#1-select-and-check-one-image)
 for package versions and examples. The default scratch image remains
 libvirt-only.
