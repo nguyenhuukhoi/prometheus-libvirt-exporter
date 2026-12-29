@@ -1325,38 +1325,75 @@ installation. Verify the same Prometheus target after rollback.
 
 ### Missing libvirt monitor action on Kolla
 
-For `Action org.libvirt.unix.monitor is not registered`, run these checks
-on the compute host. Compare the two device and inode pairs to confirm
-that the host and `nova_libvirt` share the system bus socket.
+For `Action org.libvirt.unix.monitor is not registered`, run the following
+steps in one Bash session on the compute host. Steps 1–3 only inspect
+the current setup. Step 4 changes the host policy.
+
+**1. Check whether libvirt uses the host's system D-Bus socket.**
+Libvirt asks Polkit for authorization over D-Bus. Check the socket on
+both sides before changing Polkit on the host.
 
 ```bash
+# Identify the socket on the compute host.
 stat -Lc '%d:%i' /run/dbus/system_bus_socket
+
+# Identify the socket as seen by libvirt inside the Kolla container.
 sudo docker exec nova_libvirt stat -Lc '%d:%i' /run/dbus/system_bus_socket
+```
+
+`-L` follows symbolic links. `-c '%d:%i'` prints the filesystem device
+number and inode number. Compare the entire pair. For example, if both
+commands print `25:1234`, they refer to the same socket. Your numbers
+can differ from this example. If either command fails or the pairs
+differ, stop and check which system bus the container uses.
+
+**2. Check which libvirt actions the host already knows.**
+
+```bash
+# List registered Polkit actions and show only libvirt Unix socket actions.
 pkaction | grep '^org\.libvirt\.unix\.'
+```
+
+| Result | Next step |
+| --- | --- |
+| No output and no error from `pkaction` | Neither action is registered. Continue to **step 3**. |
+| `org.libvirt.unix.monitor` appears | Monitoring is registered. Skip the copy and check the exporter's identity and authorization rules. |
+| Only `org.libvirt.unix.manage` appears | Stop and review the existing management policy before adding a monitor action. |
+| `pkaction` reports an error | Stop and resolve the Polkit or D-Bus error first. |
+
+**3. Read the policy supplied by Kolla.**
+
+```bash
+# Save the file path for this check and the copy in step 4.
 policy=/usr/share/polkit-1/actions/org.libvirt.unix.policy
+
+# Print the policy XML from nova_libvirt for review.
 sudo docker exec nova_libvirt cat "$policy"
 ```
 
-If the pairs differ, check which Polkit service handles libvirt requests.
-If the host already lists either action, review its existing policy first.
-In both cases, skip the copy below.
+Look for `org.libvirt.unix.monitor` ([read-only access](https://libvirt.org/auth.html))
+and `org.libvirt.unix.manage` (full management). Check `allow_any`,
+`allow_inactive` and `allow_active` under each action's `defaults`.
+If all three monitor defaults are `yes`, any user who can connect to
+the socket may gain read access. If the monitor action is missing or
+you need exporter-only access, stop and request a restricted policy.
 
-**Review both actions before copying.** The file can register both
-[read-only monitoring and full management](https://libvirt.org/auth.html)
-on the host. If all three monitor defaults are `yes`, any user who can
-connect to the socket may gain read access. For exporter-only access,
-ask the administrator for a restricted monitor policy instead.
+**4. Copy the reviewed policy and verify registration.**
 
 Only if the socket matches, both actions are missing and the defaults are
 acceptable, copy the policy from the trusted Kolla container to the
 [host action directory](https://polkit.pages.freedesktop.org/polkit/polkit.8.html).
 
 ```bash
+# Copy from the container to the same path on the host only if absent.
 sudo test ! -e "$policy" && sudo docker cp "nova_libvirt:$policy" "$policy"
+
+# Ask the host's Polkit service to show the registered monitor action.
 pkaction --action-id org.libvirt.unix.monitor --verbose
 ```
 
-Once the action appears, repeat the **step 4** access check. If the
+Once the action appears, repeat the exporter access check from
+**step 4 of your systemd or Docker installation**. If the
 action exists but access is denied, check the caller's identity and
 authorization rules. Copying the file again will not resolve a denial.
 
