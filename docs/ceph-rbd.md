@@ -590,7 +590,9 @@ For manual installation, you need no script or source checkout.
 
 #### B1b. Build the Ceph image from source
 
-Replace `BRANCH_OR_TAG`. Skip cloning if already in the desired checkout.
+If you already have the source files, open the directory containing
+`docker/Dockerfile` and skip the clone. The build commands work without
+a `.git` directory. Otherwise replace `BRANCH_OR_TAG` and run the following.
 
 ```bash
 git clone -b BRANCH_OR_TAG https://github.com/nguyenhuukhoi/prometheus-libvirt-exporter.git
@@ -674,16 +676,12 @@ Docker must be able to pull from Quay.io and Docker Hub. This path skips
 
 ```bash
 version=20.2.5
-image="libvirt-exporter:$(git rev-parse --short HEAD)-ceph-$version"
+image="libvirt-exporter:ceph-$version"
 sudo docker build --network=host -f docker/Dockerfile --target ceph \
   --build-arg CEPH_SOURCE=official \
   --build-arg CEPH_VERSION="$version" \
-  --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
+  -t "$image" .
 ```
-
-If you prefer Task, replace the build command with
-`CEPH_SOURCE=official CEPH_VERSION=20.2.5 task docker` and set
-`image=prometheus-libvirt-exporter:local-ceph` in the same shell.
 
 The build checks the exact versions of `rbd`, `ceph-conf` and
 `ceph-authtool`. Omit `CEPH_RELEASE` unless you also want to verify
@@ -700,10 +698,10 @@ requested version is missing from the selected repository.
 
 ```sh
 release=squid
-image="libvirt-exporter:$(git rev-parse --short HEAD)-$release"
+image="libvirt-exporter:$release"
 sudo docker build --network=host -f docker/Dockerfile --target ceph \
   --build-arg CEPH_RELEASE="$release" \
-  --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
+  -t "$image" .
 ```
 
 ###### With a proxy
@@ -718,13 +716,13 @@ The proxy example below uses Tentacle.
 
 ```bash
 release=tentacle
-image="libvirt-exporter:$(git rev-parse --short HEAD)-$release"
+image="libvirt-exporter:$release"
 docker build --network=host -f docker/Dockerfile --target ceph \
   --build-arg http_proxy \
   --build-arg https_proxy \
   --build-arg no_proxy \
   --build-arg CEPH_RELEASE="$release" \
-  --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
+  -t "$image" .
 ```
 
 ###### Pin a distribution package
@@ -737,18 +735,16 @@ full value only if it appears in your package list.
 ```bash
 release=squid
 version=19.2.3
-image="libvirt-exporter:$(git rev-parse --short HEAD)-$release-$version"
+image="libvirt-exporter:$release-$version"
 sudo docker build --network=host -f docker/Dockerfile --target ceph \
   --build-arg CEPH_RELEASE="$release" \
   --build-arg CEPH_VERSION="$version" \
-  --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
+  -t "$image" .
 ```
 
 If you use a proxy, run the [proxy build](#with-a-proxy) instead.
 For Squid, set `release=squid` and add `--build-arg CEPH_VERSION=19.2.3`
-before `-t "$image"`. If you prefer Task, run
-`CEPH_RELEASE=squid CEPH_VERSION=19.2.3 task docker` and set
-`image=prometheus-libvirt-exporter:local-ceph`.
+before `-t "$image"`.
 
 **Timeout pulling `docker/dockerfile:1` or a base image?** Docker needs
 registry access before it can run `apt-get`. The [proxy build arguments](https://docs.docker.com/build/building/variables/#proxy-arguments)
@@ -766,7 +762,7 @@ automatic installation.
 
 On the compute, `$image` is the Docker tag or digest from **B1a** or **B1b**.
 These temporary containers print their versions, then exit. They do not
-connect to Ceph. Check the exporter revision and confirm both Ceph tools
+connect to Ceph. Check the exporter version and confirm both Ceph tools
 report the intended client version. If either tool is missing, check that
 you built the `ceph` target or pulled a Ceph-enabled image.
 
