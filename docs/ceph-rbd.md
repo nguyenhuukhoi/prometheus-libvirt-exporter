@@ -90,9 +90,6 @@ following steps. The shell variables hold numeric IDs, never Ceph secrets.
 
 #### A2a. Kolla with nova_libvirt
 
-If the check reports `Action org.libvirt.unix.monitor is not registered`,
-follow [the Kolla Polkit check](#missing-libvirt-monitor-action-on-kolla).
-
 Kolla [sets UID:GID `42472:42472` by default](https://github.com/openstack/kolla/blob/master/kolla/common/users.py#L264-L267)
 for `prometheus` inside `nova_libvirt`. Custom images can override either
 ID. Use the values reported below. `install.sh` detects them automatically.
@@ -299,6 +296,12 @@ only. Verify authenticated metrics yourself.
 sudo ./install.sh --systemd --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
 ```
 
+**If the check fails**, fix the reported error and repeat the check before continuing.
+
+- `Action org.libvirt.unix.monitor is not registered` — [check the Kolla host policy](#missing-libvirt-monitor-action-on-kolla).
+- `UID` or `GID ... will not be changed` — [check the existing account](#fix-an-existing-kolla-account).
+- `exit status 13` — [check the keyring and pool permissions](#rbd-query-failed-with-info-exit-status-13).
+
 If the check passes, install the binary and enable the new unit.
 
 ```bash
@@ -335,6 +338,12 @@ sudo systemctl daemon-reload
 sudo ./install.sh --systemd --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
 ```
 
+**If the check fails**, fix the reported error and repeat the check before continuing.
+
+- `Action org.libvirt.unix.monitor is not registered` — [check the Kolla host policy](#missing-libvirt-monitor-action-on-kolla).
+- `UID` or `GID ... will not be changed` — [check the existing account](#fix-an-existing-kolla-account).
+- `exit status 13` — [check the keyring and pool permissions](#rbd-query-failed-with-info-exit-status-13).
+
 If the check passes, apply the binary and restart.
 
 ```bash
@@ -359,6 +368,11 @@ sudo -u libvirt-exporter /opt/prometheus-libvirt-exporter/prometheus-libvirt-exp
   --libvirt.uri=/run/libvirt/libvirt-sock-ro --collector.ceph-rbd \
   --ceph.config.file=/etc/libvirt-exporter/clusters.yml
 ```
+
+**If the check fails**, fix the reported error and repeat the check before continuing.
+
+- `Action org.libvirt.unix.monitor is not registered` — [check the Kolla host policy](#missing-libvirt-monitor-action-on-kolla).
+- `exit status 13` — [check the keyring and pool permissions](#rbd-query-failed-with-info-exit-status-13).
 
 Create `/etc/systemd/system/prometheus-libvirt-exporter.service` with these settings.
 
@@ -412,6 +426,12 @@ Expect `libvirt_exporter_scrape_success 1`. Repeat the curl command after
 the scan completes. Check for zero routing and collector errors and
 a `libvirt_domain_rbd_used_bytes` sample for an eligible running VM.
 Zero errors alone do not confirm disk usage was collected.
+
+If the second scrape still shows a problem, follow the matching check.
+
+- No `used_bytes` samples — [verify active disks and skipped images](#verify-collection).
+- `routing_errors` above zero — [compare the monitor endpoints](#how-disks-are-matched-to-clusters).
+- `collector_errors` above zero — [check failed queries](#libvirt_domain_rbd_collector_errors).
 
 For errors run `sudo journalctl -u prometheus-libvirt-exporter -n 30`.
 
@@ -587,9 +607,6 @@ Choose **B2a** for Kolla or **B2b** for native libvirt. Keep this Bash session o
 following steps. The shell variables hold numeric IDs, never Ceph secrets.
 
 #### B2a. Kolla with nova_libvirt
-
-If the check reports `Action org.libvirt.unix.monitor is not registered`,
-follow [the Kolla Polkit check](#missing-libvirt-monitor-action-on-kolla).
 
 Kolla [sets UID:GID `42472:42472` by default](https://github.com/openstack/kolla/blob/master/kolla/common/users.py#L264-L267)
 for `prometheus` inside `nova_libvirt`. Custom images can override either
@@ -785,6 +802,12 @@ sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
   --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
 ```
 
+**If the check fails**, fix the reported error and repeat the check before continuing.
+
+- `Action org.libvirt.unix.monitor is not registered` — [check the Kolla host policy](#missing-libvirt-monitor-action-on-kolla).
+- `rbd info: exit status 5` — [run the query inside the image](#docker-check-reports-rbd-info-exit-status-5).
+- `exit status 13` — [check the keyring and pool permissions](#rbd-query-failed-with-info-exit-status-13).
+
 **Start the exporter.** The script repeats the checks before starting Docker.
 
 ```bash
@@ -818,6 +841,12 @@ sudo docker run --rm --network host --read-only \
   "$image" --check-config --libvirt.uri=/run/libvirt/libvirt-sock-ro \
   --collector.ceph-rbd --ceph.config.file=/etc/libvirt-exporter/clusters.yml
 ```
+
+**If the check fails**, fix the reported error and repeat the check before continuing.
+
+- `Action org.libvirt.unix.monitor is not registered` — [check the Kolla host policy](#missing-libvirt-monitor-action-on-kolla).
+- `rbd info: exit status 5` — [run the query inside the image](#docker-check-reports-rbd-info-exit-status-5).
+- `exit status 13` — [check the keyring and pool permissions](#rbd-query-failed-with-info-exit-status-13).
 
 Only for a replacement, save your existing container settings and
 confirm the backup name is free. After the check succeeds, stop and
@@ -859,6 +888,12 @@ Expect `libvirt_exporter_scrape_success 1`. Repeat the curl command after
 the scan completes. Check for zero routing and collector errors and
 a `libvirt_domain_rbd_used_bytes` sample for an eligible running VM.
 Zero errors alone do not confirm disk usage was collected.
+
+If the second scrape still shows a problem, follow the matching check.
+
+- No `used_bytes` samples — [verify active disks and skipped images](#verify-collection).
+- `routing_errors` above zero — [compare the monitor endpoints](#how-disks-are-matched-to-clusters).
+- `collector_errors` above zero — [check failed queries](#libvirt_domain_rbd_collector_errors).
 
 Once the checks pass, installation is complete. For a new scrape job, continue to [Prometheus and dashboards](#prometheus-and-dashboards).
 
@@ -908,6 +943,11 @@ CGO_ENABLED=0 go build -trimpath -mod=vendor \
 sudo ./install.sh --systemd --check-only
 ```
 
+**If the check fails**, fix the reported error and repeat the check before continuing.
+
+- `Action org.libvirt.unix.monitor is not registered` — [check the Kolla host policy](#missing-libvirt-monitor-action-on-kolla).
+- `exit status 13` — [check the keyring and pool permissions](#rbd-query-failed-with-info-exit-status-13).
+
 If the check reports `Existing libvirt-exporter UID 901 will not be changed`
 or a GID mismatch, follow [Fix an existing Kolla account](#fix-an-existing-kolla-account)
 before retrying. Repeating the install command alone cannot fix this.
@@ -945,6 +985,12 @@ Expect `libvirt_exporter_scrape_success 1`. Repeat the curl command after
 the scan completes. Check for zero routing and collector errors and
 a `libvirt_domain_rbd_used_bytes` sample for an eligible running VM.
 Zero errors alone do not confirm disk usage was collected.
+
+If the second scrape still shows a problem, follow the matching check.
+
+- No `used_bytes` samples — [verify active disks and skipped images](#verify-collection).
+- `routing_errors` above zero — [compare the monitor endpoints](#how-disks-are-matched-to-clusters).
+- `collector_errors` above zero — [check failed queries](#libvirt_domain_rbd_collector_errors).
 
 If the checks pass and the scrape target is unchanged, the upgrade is complete.
 
