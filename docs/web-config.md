@@ -23,10 +23,14 @@ authentication settings, including the landing page and probes.
 | `--log.level` | `info` | Choose debug, info, warn or error. |
 | `--log.format` | `logfmt` | Use `json` for JSON logging. Log fields differ from the previous logger. |
 
-Both `GET /-/healthy` and `GET /-/ready` return 200 when the web server
-is available. They do not contact libvirt or Ceph. Monitor
-`libvirt_exporter_scrape_success` separately and check the
-[RBD collector](ceph-rbd.md) if enabled.
+One Prometheus scrape is one HTTP request to the metrics path. A compute
+with 1,000 VMs still uses one request per scrape. The default limit of
+40 applies to requests in progress at the same time on one exporter.
+
+With valid credentials, `GET /-/healthy` and `GET /-/ready` return 200
+when the web server is available. These checks do not contact libvirt
+or Ceph. Check `libvirt_exporter_scrape_success` and
+[verify RBD collection](ceph-rbd.md#verify-collection) separately.
 
 The header read timeout remains 5 seconds. Bootstrap v0.21.0 does not set
 the previous 10 second read, 45 second write or 60 second idle timeouts.
@@ -36,18 +40,22 @@ to trusted scrapers. Existing single-dash options and explicit
 
 ## Exporter side
 
-On a trusted administration machine with Apache htpasswd installed,
-generate a bcrypt hash interactively. Use a unique password saved in
-your secret manager, up to 72 bytes. The command prints a username and
-hash. Copy just the hash after the colon into the YAML below.
+**1. Generate the password hash.** On a trusted administration machine,
+run Apache `htpasswd` and enter the password twice. Save the original
+password in your secret manager for Prometheus. Use up to 72 bytes.
+Copy only the part after `prometheus:` into `web.yml`. This HTTP username
+is independent of Linux users and Ceph client IDs.
 
 ```sh
 htpasswd -nBC 12 prometheus
 ```
 
-Create `/etc/libvirt-exporter/web.yml` outside the repository. Replace the
-placeholder and supply a server certificate whose SAN covers the compute
-DNS name or IP used by Prometheus.
+**2. Prepare the files on the compute.** Before changing a working setup,
+[save the current configuration](ceph-rbd.md#before-changing-an-existing-installation)
+and the Prometheus job. Create `/etc/libvirt-exporter/web.yml` outside Git.
+Replace the hash placeholder. Place `server.crt` and `server.key` beside
+the YAML. The certificate's subject alternative name (SAN) must include
+the DNS name or IP address Prometheus uses for this compute.
 
 ```yaml
 tls_server_config:
@@ -63,22 +71,33 @@ account, for example mode 0640 with a dedicated exporter group.
 Use a directory readable by the service and mount it read-only if using
 Docker. Confirm the account can also access the libvirt read-only socket.
 
-Add `--web.config.file=/etc/libvirt-exporter/web.yml` to the existing
-systemd or container command. Preserve the binary path, socket, port,
-telemetry path and collector flags. Coordinate the Prometheus changes
-below with the service restart or container replacement.
+**3. Enable the web configuration.** Choose the row matching your command.
 
-On the compute, adapt the hostname and CA path. These local checks use
-`--resolve` to connect over loopback while verifying the certificate's
-DNS name. For a management-IP-only listener, substitute that IP for
-`127.0.0.1`. From the Prometheus server, omit `--resolve` and use the
-compute's reachable DNS name. Expect 401 first and 200 with metrics
-after entering the password.
+| How you start the exporter | What to add |
+| --- | --- |
+| New installation with `install.sh` | Add `--web-config /etc/libvirt-exporter/web.yml` to both the check and installation commands. |
+| Direct binary or systemd unit | Add `--web.config.file=/etc/libvirt-exporter/web.yml` to the existing exporter arguments. For systemd, reload the unit and restart the service after editing it. |
+| Manual Docker deployment | Mount `/etc/libvirt-exporter` read-only at the same path once. Add `--web.config.file=/etc/libvirt-exporter/web.yml` after the image name for both the check and the new container. |
+
+Preserve the socket, port, metrics path and collector options. For a
+running deployment, prepare the [Prometheus changes](#prometheus-side)
+before switching the endpoint. The installer checks the listener only
+when web configuration is enabled.
+
+**4. Verify HTTPS and Basic Auth.** Replace the example hostname and
+`ca.crt` with the server's DNS name and the CA certificate that issued
+its certificate. Run on the compute. `--resolve` connects to loopback
+while still checking the DNS name. For a listener bound to a management
+IP only, use that IP instead. From the Prometheus server, omit `--resolve`.
+
+The first request should print `401`. The second prompts for the original
+password. Expect `libvirt_exporter_scrape_success 1`. A value of `0` means
+that authentication worked but libvirt collection failed.
 
 ```sh
-curl --cacert ca.crt --resolve compute01.example.org:9000:127.0.0.1 \
+curl --noproxy '*' --cacert ca.crt --resolve compute01.example.org:9000:127.0.0.1 \
   -sS -o /dev/null -w '%{http_code}\n' https://compute01.example.org:9000/metrics
-curl --cacert ca.crt --resolve compute01.example.org:9000:127.0.0.1 \
+curl --noproxy '*' --cacert ca.crt --resolve compute01.example.org:9000:127.0.0.1 \
   -fsS --user prometheus https://compute01.example.org:9000/metrics | grep '^libvirt_exporter_scrape_success'
 ```
 
@@ -89,8 +108,10 @@ switch Prometheus, verify the target, then remove the old user.
 
 ## Prometheus side
 
-Provide the original password in a restricted file readable by Prometheus.
-The bcrypt hash belongs only in the exporter configuration. Update the
+On the Prometheus server, put the original password in a restricted file
+readable by Prometheus. The bcrypt hash belongs only in `web.yml`.
+If Prometheus runs in Docker, mount the password and CA files at the
+paths below inside that container. Update the
 existing scrape job to preserve dashboard job selectors. The example
 assumes all targets in this job have migrated to HTTPS and use the
 same credentials. Keep unrelated HTTP targets in a separate job.
@@ -124,7 +145,18 @@ client_ca_file: client-ca.crt
 ```
 
 Add `cert_file` and `key_file` under Prometheus `tls_config` for the
-client certificate and private key. Keep the Basic Auth sections on both
-sides to require both mechanisms, or remove both for certificate-only
-authentication. To roll back, restore the previous listener and scrape
-settings together. Restrict network access before reverting to plain HTTP.
+client certificate and private key. Keep Basic Auth on both sides to
+require both checks, or remove it on both sides for certificate-only access.
+For the curl tests, supply `--cert client.crt --key client.key` on both
+requests. Without a trusted client certificate the TLS connection can
+fail before an HTTP response. For certificate-only access omit `--user`
+and expect a successful request with the client certificate.
+
+## Roll back web changes
+
+Restore the saved web configuration, certificates and launch arguments
+on the compute. Restore the matching Prometheus job and credential files,
+check the configuration with `promtool`, then reload Prometheus. If the
+listener or launch arguments changed, restart the service or restore the
+previous container. Restrict network access before switching back to
+plain HTTP. Verify the old scrape URL, `up` and libvirt collection again.

@@ -14,15 +14,19 @@ automatically detect Kolla UID/GID and support `--check-only` with
 Explicit numeric overrides now require both `--uid` and `--gid`.
 
 Ceph diagnostics now identify common CLI failures without printing raw
-stderr. Startup checks file access and `--check-config` checks the client
-section in explicit keyrings. Repeated errors are grouped per cluster scan.
-[RBD metric labels](docs/ceph-rbd.md#rbd-metric-labels) and failure counts
-are unchanged.
+stderr. For explicit keyrings, `--check-config` looks for the configured
+`[client.ID]` section. Seeing that section does not prove that the Ceph client
+can read the key or open a disk. The check tries `rbd info` on at most one
+eligible disk per cluster. Verify [the full scan](docs/ceph-rbd.md#verify-collection)
+after startup, including failed and skipped attachments.
 
-Rerun `install.sh --systemd` for a [binary upgrade](docs/ceph-rbd.md#upgrade-an-existing-systemd-service).
-It checks the candidate with the current unit arguments, preserves the
-unit and restores the previous binary if restart or verification fails.
-The Docker installer still requires manual replacement of existing containers.
+Choose the upgrade path that matches the running installation.
+
+| Existing installation | Upgrade path |
+| --- | --- |
+| Static systemd unit running the binary in `/opt/prometheus-libvirt-exporter` | [Check and upgrade the binary](docs/ceph-rbd.md#upgrade-an-existing-systemd-service). The installer keeps the unit arguments. |
+| Packaged systemd unit running the binary in `/usr/bin` | Use your package manager and check any local overrides. |
+| Docker container | [Check the new image before replacing the container](docs/ceph-rbd.md#b4b-manual-installation). Keep the old container for rollback. |
 
 ## Before upgrading
 
@@ -68,9 +72,12 @@ to avoid double counting.
 ### Ceph RBD
 
 Enable `--collector.ceph-rbd` to collect provisioned and used bytes for
-RBD disks attached to active domains. The collector runs asynchronously
-and caches results. It requires the host-side `rbd` CLI and read access
-to the relevant pools. No guest agent is required.
+RBD disks attached to active domains. No guest agent is required.
+Install the `rbd` CLI on the compute for systemd, or use a Ceph-enabled
+exporter image for Docker. The first scrape starts a background scan.
+Each exporter keeps the last completed results in memory. Restarting it
+clears that cache. [Refresh timing](docs/ceph-rbd.md#how-refresh-intervals-work)
+is independent of how often Prometheus requests metrics.
 
 Usage includes snapshots and excludes replication overhead. It can
 exceed the provisioned size and differ from guest filesystem usage.
@@ -108,15 +115,16 @@ rotation, certificates and Prometheus scrape settings.
 
 ## Rollout and rollback
 
-1. Save the current binary, service overrides and scrape configuration.
-   Record domain counts and labels before upgrading one compute.
-2. Replace the exporter on that compute and check the same target.
-   Confirm `libvirt_exporter_scrape_success == 1`. If using RBD, wait
-   for a refresh and verify a sample against Ceph.
-3. Switch the service and Prometheus target together. Check `up == 1`,
-   scrape duration and dashboard queries before upgrading more hosts.
-4. To roll back, restore the saved binary, service and scrape settings
-   together. Revert any dashboards that depend on the new counters.
+1. Pick one compute. [Save its current settings](docs/ceph-rbd.md#before-changing-an-existing-installation)
+   and record the working scrape URL, VM count and a sample of the metrics.
+2. Check the new binary or image before replacing the running exporter.
+   If the check fails, keep the existing exporter running.
+3. Start the new version and update the Prometheus target if its URL or
+   credentials changed. Confirm `up == 1` and `libvirt_exporter_scrape_success == 1`.
+   With Ceph enabled, verify a disk after the first completed scan.
+4. Compare the results with the saved sample before upgrading other computes.
+   If checks fail, follow [rollback for systemd or Docker](docs/ceph-rbd.md#restore-the-previous-exporter)
+   and restore any affected Prometheus and dashboard settings.
 
 ## Builds
 

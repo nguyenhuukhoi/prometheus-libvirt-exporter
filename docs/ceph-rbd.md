@@ -2,9 +2,11 @@
 
 ## Overview
 
-Choose **one row** and follow that section from top to bottom on the
-compute. Each path ends with its own metrics check. Run one exporter
-per compute for both libvirt and Ceph.
+Run one exporter per compute for both libvirt and Ceph. Start with
+[the installation check](#check-which-exporter-is-installed), then choose
+one row below. Use the compute host's Bash shell unless a step names
+another machine. Keep the same shell open so later commands can reuse
+the variables you set. If a command fails, fix it before continuing.
 
 Already collecting metrics? See [what each RBD metric measures](#rbd-metrics)
 and [how to interpret a partial scan](#example-of-a-partial-scan).
@@ -19,6 +21,20 @@ and [how to interpret a partial scan](#example-of-a-partial-scan).
 **Kolla users** can choose either A or B. Decide where to run the
 **exporter**. Libvirt can stay in `nova_libvirt` in both cases.
 
+**Which steps do I need on Kolla?** These examples assume one Ceph
+cluster and an existing read-only Ceph client. Follow just one row.
+
+| I have | Steps to follow |
+| --- | --- |
+| A Docker image in a registry | [B1a](#b1a-pull-from-your-registry) → **B1c → B2a → B3b → B3c**. Choose **B4a** for the installer or **B4b** for manual setup. |
+| Source code for a Docker build | [B1b](#b1b-build-the-ceph-image-from-source) → **B1c → B2a → B3b → B3c**. Choose **B4a** or **B4b**. |
+| A new host service | [Systemd step 1](#1-prepare-the-compute-and-binary) → **A2a → A3b → A3c**. Choose **A4a** for the installer or **A4c** for manual setup. |
+
+Finish with **step 5** for [Docker](#5-verify-docker-and-rbd-metrics)
+or [systemd](#5-verify-systemd-and-rbd-metrics). Replacing a Docker container always uses **B4b**.
+For two clusters use **A3d** or **B3d** instead of the one-cluster YAML.
+If you need a new client, do **A3a** or **B3a** first on the Ceph admin host.
+
 ### Check which exporter is installed
 
 ```bash
@@ -28,8 +44,59 @@ if command -v docker >/dev/null; then
 fi
 ```
 
-`LoadState=loaded` means a unit exists, even when stopped. If both
-deployments exist, identify which serves Prometheus before changing either.
+`LoadState=loaded` means a unit exists even when stopped. The Docker
+command checks only the example container name. If you used another name,
+check `sudo docker ps -a` as well. If both deployments exist, identify
+which serves Prometheus before changing either.
+
+**Where the commands run**
+
+| Location | What happens there |
+| --- | --- |
+| Compute host | Run the install commands and store `/etc/libvirt-exporter`. Systemd also runs the exporter and Ceph tools here in Option A. |
+| Exporter container (Option B) | Runs the exporter and Ceph tools. It reads the host's config directory and libvirt socket through read-only mounts. |
+| `nova_libvirt` (Kolla) | Runs libvirt. The commands using `docker exec nova_libvirt` inspect it from the compute host. |
+| Ceph administration host | Create the read-only client if needed. Return to the compute for file installation. |
+
+The systemd examples use a static account and an executable under
+`/opt/prometheus-libvirt-exporter`. If your packaged unit uses
+`/usr/bin` or `DynamicUser=yes`, keep its package upgrade procedure.
+Adapt the Ceph flags and file access to that unit before restarting it.
+
+### Before changing an existing installation
+
+**Skip this section on a fresh compute.** Before changing files or
+replacing an exporter, record its working URL, service or container name,
+and whether it is running. Keep the previous Docker container in **B4b**.
+A container backup alone cannot restore files mounted from the host.
+
+Run this once on the compute. It makes a private copy of the standard
+files that exist, including any keyrings. It does not stop the exporter.
+If you use other paths, back those up separately.
+
+```bash
+(
+  set -eu
+  saved=$(sudo mktemp -d /root/libvirt-exporter-backup.XXXXXXXX)
+  for path in /etc/libvirt-exporter \
+    /etc/systemd/system/prometheus-libvirt-exporter.service \
+    /etc/systemd/system/prometheus-libvirt-exporter.service.d \
+    /opt/prometheus-libvirt-exporter/prometheus-libvirt-exporter
+  do
+    if sudo test -e "$path"; then
+      sudo cp -a --parents "$path" "$saved/"
+      echo "Saved $path"
+    fi
+  done
+  echo "Backup complete: $saved"
+)
+```
+
+Keep the printed directory path. Confirm the files you plan to change
+appear in the output. If the copy fails, stop before editing. Keep the
+backup on the host, outside Git and Docker mounts. Save the current
+Prometheus job separately if you plan to change it.
+[Restore the previous exporter](#restore-the-previous-exporter) if verification fails.
 
 ## Option A (systemd)
 
@@ -47,6 +114,11 @@ sudo ss -H -ltnp 'sport = :9000'
 sudo test -S /run/libvirt/libvirt-sock-ro && echo "Socket found" || echo "STOP: check the socket path"
 ```
 
+No output from `ss` means port 9000 is free. An existing exporter can
+keep serving while you run the access check. Only one process can listen
+on the same address and port. `test -S` checks that the path is a socket.
+The access check in **step 4** verifies that the exporter can use it.
+
 On Ubuntu, install the host Ceph tools and verification utilities.
 
 ```bash
@@ -54,8 +126,9 @@ sudo apt-get update
 sudo apt-get install --no-install-recommends ceph-common curl iproute2 util-linux
 ```
 
-Use a binary supporting `--check-config` and its matching `install.sh`
-from the same directory. If you have both, continue to **step 2**.
+For **A4a** or **A4b**, put the binary and its matching `install.sh`
+in the same directory. **A4c** only needs the binary. If you have the
+required files, continue to **step 2**.
 
 #### A1. Build from source if you need a binary
 
@@ -211,12 +284,20 @@ client. Do not distribute an administrator key or reuse the Cinder key.
 Use your secret deployment mechanism to deliver the keyring and matching
 Ceph configuration to each compute. Keep keys out of Git and shell output.
 
-#### A3b. Copy the config and keyring to the compute
+#### A3b. Install the config and keyring on the compute
 
-Stage the matching Ceph config and keyring in a
-root-only directory outside the Git checkout. The example uses
-`/root/ceph-input`. Change the source path and filenames to match your
-files. The commands below copy both files and assign the monitoring group.
+Return to the **compute host**. Place the config and keyring in a private
+source directory such as `/root/ceph-input`. Keep the originals unchanged.
+The examples use `primary.conf` and `primary.client.libvirt-exporter.keyring`.
+Replace the source filenames with your own. The destination paths must
+match the YAML below.
+
+- `src` is the directory you copy **from**. `cfg` is where the exporter reads files.
+- `install -d` creates directories. `install` without `-d` copies a file.
+  These commands can replace existing files. [Back up first](#before-changing-an-existing-installation).
+- `-o root` sets the owner. `-g "$monitor_gid"` gives the group from **step 2**
+  access. `-m 0750` lets the group list and enter directories. `-m 0640`
+  lets it read files. Only root can change them.
 
 ```bash
 src=/root/ceph-input
@@ -226,11 +307,22 @@ sudo install -o root -g "$monitor_gid" -m 0640 "$src/primary.conf" "$cfg/ceph/pr
 sudo install -o root -g "$monitor_gid" -m 0640 "$src/primary.client.libvirt-exporter.keyring" "$cfg/ceph/primary.client.libvirt-exporter.keyring"
 ```
 
-The service user must be able to read both files.
-Create `/etc/libvirt-exporter/clusters.yml` using **A3c** or **A3d**, then go to **step 4**.
-These examples replace the file. Save any existing configuration first.
-Use the client ID without the `client.` prefix. Ensure each config has
-`mon_host` or set `monitors` explicitly in its cluster entry.
+The systemd user must be able to read both files.
+Choose **A3c** for one cluster or **A3d** for two. Run just one YAML block,
+then go to **step 4**. Each block replaces `$cfg/clusters.yml`.
+
+**How to fill in the YAML**
+
+| Field | Value to use |
+| --- | --- |
+| `name` | A unique label you choose, such as `primary`. It appears as `ceph_cluster`. Keep it consistent across computes. It need not match the config filename. |
+| `conf` | Path to the copied Ceph configuration as seen by the exporter. |
+| `user` | Ceph client ID. For a keyring section named `[client.libvirt-exporter]`, enter `libvirt-exporter`. This is separate from the Linux account. |
+| `keyring` | Path to the matching keyring file. Keep the key itself out of the YAML. |
+| `pools` | Pool names to include. An empty list includes all accessible pools. The list does not grant Ceph permissions. |
+| `monitors` | Optional list of monitor addresses and ports. Omit it to read `mon_host` from `conf`. See [monitor matching](#how-disks-are-matched-to-clusters). |
+| `refresh_interval` | Minimum time between scan starts for this cluster. The default is `10m`. |
+| `timeout` | Time allowed for each Ceph command. The default is `20s` per command. |
 
 #### A3c. One cluster
 
@@ -248,11 +340,15 @@ clusters:
 YAML
 ```
 
-Skip A3d if you used A3c.
+**Continue to step 4.** Skip **A3d** if you used **A3c**.
 
 #### A3d. Two clusters
 
-The first two commands copy the second pair of files. Use distinct monitor endpoints.
+Keep the primary files from **A3b**. Put the second cluster's config
+and keyring in `$src` under the two `secondary` filenames below.
+Check the pool names for each cluster separately. The exporter uses
+monitor addresses from the VM disk to choose the cluster. The two
+clusters must have distinct monitor endpoints.
 
 ```bash
 sudo install -o root -g "$monitor_gid" -m 0640 "$src/secondary.conf" "$cfg/ceph/secondary.conf"
@@ -286,9 +382,11 @@ or **A4c** for manual installation. After your chosen procedure, go to **step 5*
 Run the check first. Continue only if it succeeds. The installer tests
 libvirt and runs `rbd info` on at most one eligible disk per cluster.
 A warning about unverified image access requires a real scrape later.
-For TLS or authentication add `--web-config /etc/libvirt-exporter/web.yml`
-to both commands. With this option the startup check verifies the listener
-only. Verify authenticated metrics yourself.
+For TLS or authentication, follow [the web guide](web-config.md#exporter-side).
+Use `--web-config /etc/libvirt-exporter/web.yml` with the installer,
+or `--web.config.file=/etc/libvirt-exporter/web.yml` on the exporter itself.
+For an existing service keep the web flag in its unit. With web settings
+the installer checks the listener only. Verify credentials in **step 5**.
 
 #### A4a. New unit with install.sh
 
@@ -315,7 +413,9 @@ It checks the listener and plain HTTP scrape before enabling the service.
 
 #### A4b. Enable Ceph on an existing unit
 
-Save the existing unit and drop-ins before editing.
+[Back up the unit and its overrides](#before-changing-an-existing-installation)
+before editing. This path assumes the unit runs the static binary in
+`/opt/prometheus-libvirt-exporter` directly.
 
 ```bash
 sudo systemctl cat prometheus-libvirt-exporter
@@ -419,15 +519,16 @@ and credentials. The first scrape starts an asynchronous RBD scan.
 
 ```bash
 sudo systemctl is-active prometheus-libvirt-exporter
-curl -fsS http://127.0.0.1:9000/metrics | grep -E '^libvirt_exporter_scrape_success |^libvirt_domain_rbd_(collector_errors|routing_errors|used_bytes)'
+curl --noproxy '*' -fsS http://127.0.0.1:9000/metrics | grep -E '^libvirt_exporter_scrape_success |^libvirt_domain_rbd_(collector_disks|collector_errors|collector_skipped|routing_errors|last_update_timestamp_seconds|used_bytes)'
 ```
 
-Expect `libvirt_exporter_scrape_success 1`. Repeat the curl command after
-the scan completes. Check for zero routing and collector errors and
-a `libvirt_domain_rbd_used_bytes` sample for an eligible running VM.
-Zero errors alone do not confirm disk usage was collected.
+Expect `libvirt_exporter_scrape_success 1` for libvirt. Repeat the curl
+command until each configured cluster reports `last_update_timestamp_seconds`.
+The first request can return before the scan finishes. With YAML, expect
+zero routing errors. For each cluster, check the disk, error and skipped
+counts and look for a `used_bytes` sample from a running VM.
 
-If the second scrape still shows a problem, follow the matching check.
+If data is missing after the scan finishes, follow the matching check.
 
 - No `used_bytes` samples — [verify active disks and skipped images](#verify-collection).
 - `routing_errors` above zero — [compare the monitor endpoints](#how-disks-are-matched-to-clusters).
@@ -439,12 +540,14 @@ Once the checks pass, installation is complete. For a new scrape job, continue t
 
 ## Option B (Docker)
 
-Run these commands on the compute host. Choose **one** installation method.
+Run these commands on the compute host. Docker can run the exporter
+even when libvirt runs in a separate Kolla container. Both methods need
+the same Ceph credentials and access to the read-only libvirt socket.
 
 | Method | What you need | Who starts the container? |
 | --- | --- | --- |
 | [Automatic](#b4a-automatic-installation) for a new container | Ceph-enabled image and `install.sh` on the compute | The script checks access, mounts the files, runs Docker and verifies startup. |
-| [Manual](#b4b-manual-installation) for a new or existing container | Ceph-enabled image only | You run the Docker commands with the UID/GID and mounts shown below. |
+| [Manual](#b4b-manual-installation) for a new or existing container | Ceph-enabled image, no installer | You run Docker with the UID/GID and mounts shown below. |
 
 **Both methods** follow **steps 1–3** to get the image, identify the user and
 prepare the Ceph files. In **step 4**, run **only** the method you chose.
@@ -461,6 +564,11 @@ if an unrelated service owns it or the socket check fails.
 sudo ss -H -ltnp 'sport = :9000'
 sudo test -S /run/libvirt/libvirt-sock-ro && echo "Socket found" || echo "STOP: check the socket path"
 ```
+
+No output from `ss` means port 9000 is free. An existing exporter can
+keep serving while you run the access check. Only one process can listen
+on the same address and port. `test -S` checks that the path is a socket.
+The access check in **step 4** verifies that the exporter can use it.
 
 Choose **B1a** or **B1b** to set `$image`, then verify the image.
 
@@ -489,11 +597,11 @@ git clone -b BRANCH_OR_TAG https://github.com/nguyenhuukhoi/prometheus-libvirt-e
 cd prometheus-libvirt-exporter
 ```
 
-Build the `ceph` target to include both `rbd` and `ceph-conf`. The default
-scratch image supports libvirt only. These build arguments select the
-client inside the image. They leave the Ceph cluster and host packages
-unchanged. Use one client release per image, including when monitoring
-multiple clusters.
+Build the `ceph` target. It includes the exporter and the Ceph tools.
+The default scratch image only supports libvirt. These options choose
+the **client inside the container**. They leave the storage cluster
+and host packages unchanged. One image uses the same client for every
+cluster. Choose a client that can read the keyrings and access all pools.
 
 Choose **one** source. Use **Official Ceph** for an exact upstream version
 such as 20.2.5. Use **Distribution packages** for the default Debian or
@@ -562,8 +670,10 @@ export no_proxy='localhost,127.0.0.1,::1,registry.example.com'
 
 **Build the image.** Each `--build-arg` below without a value reads the
 matching variable from your shell so `apt-get` can use the proxy.
-If you need `sudo`, replace `docker build` on the first command line with
-`sudo --preserve-env=http_proxy,https_proxy,no_proxy docker build`.
+If Docker requires `sudo`, use
+`sudo --preserve-env=http_proxy,https_proxy,no_proxy docker build`
+in place of `docker build`. Set `release` to the series you need.
+The proxy example below uses Tentacle.
 
 ```bash
 release=tentacle
@@ -584,16 +694,19 @@ If that also times out, check the [Docker daemon proxy](https://docs.docker.com/
 and network access. On a running Kolla compute, avoid restarting Docker
 just to build an image. You can build on another host instead.
 
-**For either build**, you can pin a version by adding
-`--build-arg CEPH_VERSION=20.2.0` for `tentacle` or
-`--build-arg CEPH_VERSION=19.2.3` for `squid`. If building elsewhere,
-transfer the image and matching `install.sh` to the compute and set `image`
-to the local tag there.
+**Pin a distribution package** by adding `--build-arg CEPH_VERSION=20.2.0`
+for `tentacle` or `--build-arg CEPH_VERSION=19.2.3` for `squid`. Use a
+version available in the selected repository. If you built elsewhere,
+transfer the image to the compute and set `image` to its local tag.
+Bring the matching `install.sh` only for automatic installation.
 
 #### B1c. Verify the image from either source
 
-Check all three versions before proceeding. A missing `rbd` or
-`ceph-conf` usually means the image lacks the Ceph client.
+On the compute, `$image` is the Docker tag or digest from **B1a** or **B1b**.
+These temporary containers print their versions, then exit. They do not
+connect to Ceph. Check the exporter revision and confirm both Ceph tools
+report the intended client version. If either tool is missing, check that
+you built the `ceph` target or pulled a Ceph-enabled image.
 
 ```bash
 sudo docker run --rm --network none "$image" --version
@@ -650,8 +763,10 @@ members before granting access to Ceph keyrings. Stop if an unrelated
 account or group would gain access.
 
 For manual installation, `--user "$exporter_user"` expands to
-`--user 42472:42472` with the default IDs. Docker requires no host
-exporter account.
+`--user 42472:42472` with the default IDs. Docker can run with numeric IDs
+even if `id` inside the exporter container cannot display their names.
+A host Polkit rule that matches a username still needs the host to resolve
+that UID. If access fails, [check the host policy](#missing-libvirt-monitor-action-on-kolla).
 
 #### B2b. Native libvirt
 
@@ -700,12 +815,20 @@ client. Do not distribute an administrator key or reuse the Cinder key.
 Use your secret deployment mechanism to deliver the keyring and matching
 Ceph configuration to each compute. Keep keys out of Git and shell output.
 
-#### B3b. Copy the config and keyring to the compute
+#### B3b. Install the config and keyring on the compute
 
-Stage the matching Ceph config and keyring in a
-root-only directory outside the Git checkout. The example uses
-`/root/ceph-input`. Change the source path and filenames to match your
-files. The commands below copy both files and assign the monitoring group.
+Return to the **compute host**. Place the config and keyring in a private
+source directory such as `/root/ceph-input`. Keep the originals unchanged.
+The examples use `primary.conf` and `primary.client.libvirt-exporter.keyring`.
+Replace the source filenames with your own. The destination paths must
+match the YAML below.
+
+- `src` is the directory you copy **from**. `cfg` is where the exporter reads files.
+- `install -d` creates directories. `install` without `-d` copies a file.
+  These commands can replace existing files. [Back up first](#before-changing-an-existing-installation).
+- `-o root` sets the owner. `-g "$monitor_gid"` gives the group from **step 2**
+  access. `-m 0750` lets the group list and enter directories. `-m 0640`
+  lets it read files. Only root can change them.
 
 ```bash
 src=/root/ceph-input
@@ -715,11 +838,22 @@ sudo install -o root -g "$monitor_gid" -m 0640 "$src/primary.conf" "$cfg/ceph/pr
 sudo install -o root -g "$monitor_gid" -m 0640 "$src/primary.client.libvirt-exporter.keyring" "$cfg/ceph/primary.client.libvirt-exporter.keyring"
 ```
 
-Docker mounts this directory read-only. Keep unrelated secrets outside it.
-Create `/etc/libvirt-exporter/clusters.yml` using **B3c** or **B3d**, then go to **step 4**.
-These examples replace the file. Save any existing configuration first.
-Use the client ID without the `client.` prefix. Ensure each config has
-`mon_host` or set `monitors` explicitly in its cluster entry.
+Docker mounts `$cfg` read-only at `/etc/libvirt-exporter`. Keep unrelated secrets outside it.
+Choose **B3c** for one cluster or **B3d** for two. Run just one YAML block,
+then go to **step 4**. Each block replaces `$cfg/clusters.yml`.
+
+**How to fill in the YAML**
+
+| Field | Value to use |
+| --- | --- |
+| `name` | A unique label you choose, such as `primary`. It appears as `ceph_cluster`. Keep it consistent across computes. It need not match the config filename. |
+| `conf` | Path to the copied Ceph configuration as seen by the exporter. |
+| `user` | Ceph client ID. For a keyring section named `[client.libvirt-exporter]`, enter `libvirt-exporter`. This is separate from the Linux account. |
+| `keyring` | Path to the matching keyring file. Keep the key itself out of the YAML. |
+| `pools` | Pool names to include. An empty list includes all accessible pools. The list does not grant Ceph permissions. |
+| `monitors` | Optional list of monitor addresses and ports. Omit it to read `mon_host` from `conf`. See [monitor matching](#how-disks-are-matched-to-clusters). |
+| `refresh_interval` | Minimum time between scan starts for this cluster. The default is `10m`. |
+| `timeout` | Time allowed for each Ceph command. The default is `20s` per command. |
 
 #### B3c. One cluster
 
@@ -737,11 +871,15 @@ clusters:
 YAML
 ```
 
-Skip B3d if you used B3c.
+**Continue to step 4.** Skip **B3d** if you used **B3c**.
 
 #### B3d. Two clusters
 
-The first two commands copy the second pair of files. Use distinct monitor endpoints.
+Keep the primary files from **B3b**. Put the second cluster's config
+and keyring in `$src` under the two `secondary` filenames below.
+Check the pool names for each cluster separately. The exporter uses
+monitor addresses from the VM disk to choose the cluster. The two
+clusters must have distinct monitor endpoints.
 
 ```bash
 sudo install -o root -g "$monitor_gid" -m 0640 "$src/secondary.conf" "$cfg/ceph/secondary.conf"
@@ -781,8 +919,11 @@ the GID in **step 3** to set file permissions.
 **Get the script.** If you built the image from source, stay in the
 repository directory and skip this download.
 
-If you pulled the image from a registry, download `install.sh` into your
-current directory on the compute. Run the remaining commands there.
+If you pulled an image, use the matching installer from its publisher.
+For images built from this branch, the command below downloads the current
+script to your working directory. Check that the script matches your
+image before running it with `sudo`. If unsure, use [B4b](#b4b-manual-installation).
+Run the following commands from the same directory.
 
 ```bash
 curl -fsSL "https://raw.githubusercontent.com/nguyenhuukhoi/prometheus-libvirt-exporter/feat/modernize-exporter/install.sh" \
@@ -825,8 +966,19 @@ The script uses `ss` and `curl` on the host. It sets the restart policy to
 
 Use this method for a **new container or a replacement**. You do not need
 `install.sh`. The commands use `$image` from **step 1**, `$exporter_user` from
-**step 2** and the Ceph files from **step 3**. Preserve existing web flags and
-mount the corresponding certificates if required.
+**step 2** and the Ceph files from **step 3**. For HTTPS, add
+`--web.config.file=/etc/libvirt-exporter/web.yml` after `"$image"` in
+**both** Docker commands and include the certificates in the mount.
+Keep any custom listener and metrics path when replacing a container.
+
+| Docker option | Why it is here |
+| --- | --- |
+| `--rm` | Remove the temporary check container on exit. |
+| `--network host` | Use the compute's network to reach Ceph. The running exporter also uses the host port directly. |
+| `--user` | Run with the numeric UID and GID selected in **step 2**. |
+| `--mount ... readonly` | Make the host socket and config files available at the shown paths. Libvirt still checks access to its socket. |
+| `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges` | Keep the container filesystem read-only, drop Linux capabilities and prevent the process from gaining privileges. |
+| `-d`, `--restart unless-stopped` | Run in the background and restart after a reboot unless manually stopped. |
 
 **Check access.** This temporary container checks libvirt and Ceph, then
 exits without opening port 9000. Stop if the check fails. If no eligible
@@ -848,17 +1000,20 @@ sudo docker run --rm --network host --read-only \
 - `rbd info: exit status 5` — [run the query inside the image](#docker-check-reports-rbd-info-exit-status-5).
 - `exit status 13` — [check the keyring and pool permissions](#rbd-query-failed-with-info-exit-status-13).
 
-Only for a replacement, save your existing container settings and
-confirm the backup name is free. After the check succeeds, stop and
-rename the old container. Skip this block for a new install.
+**Replacement only.** Skip to **Start the container** for a new install.
+[Back up any host files](#before-changing-an-existing-installation) before
+editing them. Check `sudo docker ps -a` first. The old container must be
+named `prometheus-libvirt-exporter` and the backup name must be free.
+The commands below briefly interrupt scrapes. Run them only after the
+access check passes. If the rename fails, start the original container again.
 
 ```bash
 sudo docker stop prometheus-libvirt-exporter &&
   sudo docker rename prometheus-libvirt-exporter prometheus-libvirt-exporter-backup
 ```
 
-Start the container. If verification fails, stop and rename the failed
-container, then rename the backup to its original name and start it.
+**Start the container.** Keep the backup until **step 5** succeeds.
+If startup or verification fails, [restore the original container](#docker-rollback).
 
 ```sh
 sudo docker run -d --name prometheus-libvirt-exporter \
@@ -881,15 +1036,16 @@ and credentials. The first scrape starts an asynchronous RBD scan.
 
 ```bash
 sudo docker logs --tail 20 prometheus-libvirt-exporter
-curl -fsS http://127.0.0.1:9000/metrics | grep -E '^libvirt_exporter_scrape_success |^libvirt_domain_rbd_(collector_errors|routing_errors|used_bytes)'
+curl --noproxy '*' -fsS http://127.0.0.1:9000/metrics | grep -E '^libvirt_exporter_scrape_success |^libvirt_domain_rbd_(collector_disks|collector_errors|collector_skipped|routing_errors|last_update_timestamp_seconds|used_bytes)'
 ```
 
-Expect `libvirt_exporter_scrape_success 1`. Repeat the curl command after
-the scan completes. Check for zero routing and collector errors and
-a `libvirt_domain_rbd_used_bytes` sample for an eligible running VM.
-Zero errors alone do not confirm disk usage was collected.
+Expect `libvirt_exporter_scrape_success 1` for libvirt. Repeat the curl
+command until each configured cluster reports `last_update_timestamp_seconds`.
+The first request can return before the scan finishes. With YAML, expect
+zero routing errors. For each cluster, check the disk, error and skipped
+counts and look for a `used_bytes` sample from a running VM.
 
-If the second scrape still shows a problem, follow the matching check.
+If data is missing after the scan finishes, follow the matching check.
 
 - No `used_bytes` samples — [verify active disks and skipped images](#verify-collection).
 - `routing_errors` above zero — [compare the monitor endpoints](#how-disks-are-matched-to-clusters).
@@ -899,7 +1055,8 @@ Once the checks pass, installation is complete. For a new scrape job, continue t
 
 ## Upgrade an existing systemd service
 
-Keep the account, keyrings, YAML, unit and drop-ins in place.
+[Save the current files](#before-changing-an-existing-installation) before
+upgrading. Leave the account, keyrings, YAML, unit and overrides in place.
 
 ### 1. Inspect the current unit
 
@@ -978,15 +1135,16 @@ and credentials. The first scrape starts an asynchronous RBD scan.
 
 ```bash
 sudo systemctl is-active prometheus-libvirt-exporter
-curl -fsS http://127.0.0.1:9000/metrics | grep -E '^libvirt_exporter_scrape_success |^libvirt_domain_rbd_(collector_errors|routing_errors|used_bytes)'
+curl --noproxy '*' -fsS http://127.0.0.1:9000/metrics | grep -E '^libvirt_exporter_scrape_success |^libvirt_domain_rbd_(collector_disks|collector_errors|collector_skipped|routing_errors|last_update_timestamp_seconds|used_bytes)'
 ```
 
-Expect `libvirt_exporter_scrape_success 1`. Repeat the curl command after
-the scan completes. Check for zero routing and collector errors and
-a `libvirt_domain_rbd_used_bytes` sample for an eligible running VM.
-Zero errors alone do not confirm disk usage was collected.
+Expect `libvirt_exporter_scrape_success 1` for libvirt. Repeat the curl
+command until each configured cluster reports `last_update_timestamp_seconds`.
+The first request can return before the scan finishes. With YAML, expect
+zero routing errors. For each cluster, check the disk, error and skipped
+counts and look for a `used_bytes` sample from a running VM.
 
-If the second scrape still shows a problem, follow the matching check.
+If data is missing after the scan finishes, follow the matching check.
 
 - No `used_bytes` samples — [verify active disks and skipped images](#verify-collection).
 - `routing_errors` above zero — [compare the monitor endpoints](#how-disks-are-matched-to-clusters).
@@ -1000,10 +1158,16 @@ All eight `libvirt_domain_rbd_*` metrics are **gauges**. Read the values
 directly in PromQL. Even the error and skipped counts can decrease on
 the next scan. Do not apply `rate()` or `increase()` to these counts.
 
-The first scrape starts a background scan. Later scrapes return the last
-completed scan until the next one finishes. The default refresh interval
-is 10 minutes. Only `libvirt_domain_rbd_routing_errors` is computed from
-the current scrape.
+The exporter keeps the last completed scan for each cluster in RAM.
+Restarting the process or container clears the cache. No cache directory
+or Docker volume is needed. Prometheus retains the samples it already
+stored according to its own retention settings.
+
+The first scrape after startup starts a scan in the background. Scrapes
+during a scan return the previous results, if any. The next completed
+scan replaces those results, including when some disks fail. Only
+`libvirt_domain_rbd_routing_errors` is calculated on each scrape.
+See [the 30-second scrape example](#how-refresh-intervals-work).
 
 ### Disk usage and capacity
 
@@ -1220,9 +1384,9 @@ when enabled. A successful first scrape triggers
 the background scan. Repeat the metrics request after the scan completes.
 
 ```sh
-curl -fsS http://127.0.0.1:9000/-/ready
-curl -fsS http://127.0.0.1:9000/metrics | grep '^libvirt_exporter_scrape_success'
-curl -fsS http://127.0.0.1:9000/metrics | grep '^libvirt_domain_rbd_'
+curl --noproxy '*' -fsS http://127.0.0.1:9000/-/ready
+curl --noproxy '*' -fsS http://127.0.0.1:9000/metrics | grep '^libvirt_exporter_scrape_success'
+curl --noproxy '*' -fsS http://127.0.0.1:9000/metrics | grep '^libvirt_domain_rbd_'
 ```
 
 | Check | Expected result |
@@ -1242,28 +1406,50 @@ is 10 minutes between scan starts. The default 20-second timeout applies
 to each CLI command. Without scrapes no new scans start.
 
 Compare one real image with the [Ceph CLI](https://docs.ceph.com/en/squid/man/8/rbd/).
-Run these commands in Bash on the compute. Choose the matching prefix
-for your installation and replace the image name.
+Choose **one** command below in the same Bash session on the compute.
+
+**Systemd** uses the service account and the host's Ceph client.
 
 ```bash
-# Option A
 runner=(sudo -u libvirt-exporter rbd)
-# Option B only — use this line instead of the Option A assignment
-# runner=(sudo docker exec prometheus-libvirt-exporter rbd)
-
-image=volumes/volume-UUID
-rbd_read() {
-  "${runner[@]}" --conf /etc/libvirt-exporter/ceph/primary.conf \
-    --id libvirt-exporter \
-    --keyring /etc/libvirt-exporter/ceph/primary.client.libvirt-exporter.keyring "$@"
-}
-rbd_read info "$image" --format json
 ```
 
-Confirm `features` contains `fast-diff` and `flags` is empty before
-running `rbd_read du "$image" --format json --merge-snapshots`. A full
-scan without fast-diff can be expensive. Compare `used_size` with
-`libvirt_domain_rbd_used_bytes` for the same host, cluster, pool and image.
+**Docker** uses the running exporter container and its Ceph client.
+
+```bash
+runner=(sudo docker exec prometheus-libvirt-exporter rbd)
+```
+
+**For either method**, set `disk` to a real RBD source from `domblklist`.
+Keep `image` for the Docker image. Copy `conf`, `user` and `keyring` from
+the matching cluster in `clusters.yml`. The examples below use monitor
+discovery. For explicit monitors, replace `mon_args=()` with your list,
+for example `mon_args=(-m 'v2:192.0.2.11:3300,192.0.2.11:6789')`.
+Ceph errors can contain key material. Keep raw output private.
+
+```bash
+disk=volumes/volume-UUID
+conf=/etc/libvirt-exporter/ceph/primary.conf
+client=libvirt-exporter
+keyring=/etc/libvirt-exporter/ceph/primary.client.libvirt-exporter.keyring
+mon_args=()
+rbd_read() {
+  "${runner[@]}" --conf "$conf" --id "$client" --keyring "$keyring" \
+    "${mon_args[@]}" "$@"
+}
+rbd_read info "$disk" --format json
+```
+
+Only continue when `features` includes `fast-diff` and `flags` is empty.
+Otherwise the exporter skips the disk to avoid an expensive full scan.
+
+```bash
+rbd_read du "$disk" --format json --merge-snapshots
+```
+
+Compare `used_size` in bytes with `libvirt_domain_rbd_used_bytes` for
+the same host, cluster, pool and image. A VM can write data between
+the cached scan and your manual check.
 
 ## Prometheus and dashboards
 
@@ -1276,7 +1462,7 @@ compute's management IP or DNS name and verify the network path.
 For HTTPS, use the [TLS and authentication settings](web-config.md).
 
 ```sh
-curl -fsS http://compute01.example.org:9000/metrics | grep '^libvirt_exporter_scrape_success 1$'
+curl --noproxy '*' -fsS http://compute01.example.org:9000/metrics | grep '^libvirt_exporter_scrape_success 1$'
 ```
 
 A target of `127.0.0.1:9000` would point to the scraper's own network
@@ -1292,8 +1478,8 @@ scrape_configs:
 
 Replace `libvirt` in these expressions with your actual job name. Compare
 the same pool, image and host against the CLI output within a refresh
-interval. The [metric reference](../README.md#optional-ceph-rbd-collector)
-lists the gauges and their labels.
+interval. The [metric reference](#rbd-metric-labels) lists the gauges
+and their labels.
 
 ### Grafana panels
 
@@ -1309,9 +1495,10 @@ the disk usage and collection health panels.
 
 #### Used GiB per pool, counting shared images once
 
-The query keeps clusters separate and also works with the original
-single-cluster labels. Adjust the 25-minute freshness limit for your
-longest refresh interval and scan duration.
+The query groups by cluster and pool. With the older single-cluster
+flags there is no `ceph_cluster` label. In that case, filter the job to
+one backend so identically named images on different clusters stay
+separate. Adjust the 25-minute limit for your refresh and scan times.
 
 ```promql
 sum by (ceph_cluster, pool) (
@@ -1332,7 +1519,9 @@ libvirt_domain_rbd_collector_errors{job="libvirt"}
 
 A recent timestamp can still represent a partial scan. Monitor errors,
 skips and missing timestamps separately. Allow for the first scan after
-a restart. For example, find reachable targets with no completed scan.
+a restart. This example finds reachable targets without a completed
+scan on **any** cluster. For multiple clusters, also check the timestamp
+for each expected `ceph_cluster` separately.
 
 ```promql
 (up{job="libvirt"} == 1)
@@ -1362,18 +1551,80 @@ node_exporter metrics in place.
 - **Startup fails**. Check for port conflicts, mixed legacy flags and YAML,
   missing `ceph-conf`, empty monitor lists or duplicate endpoints.
 
-To roll back Option A manually, restore the saved binary and any changed
-unit files, reload systemd and restart the same service. For Option B,
-restore the saved container or launch the previous image with the original
-settings. To keep libvirt monitoring while disabling Ceph, remove both
-`--collector.ceph-rbd` and `--ceph.config.file`, then restart the chosen
-installation. Verify the same Prometheus target after rollback.
+### Restore the previous exporter
+
+Use this section for an existing installation after a failed change.
+Keep the backup until Prometheus and disk usage have both been verified.
+If the access check failed before deployment and no files changed,
+leave the existing exporter running.
+
+**Restore edited files first.** On the compute, set `saved` to the
+directory printed at [backup time](#before-changing-an-existing-installation).
+The example restores one file. Repeat only for files you changed, using
+their original absolute paths. Do not restore a retired credential.
+
+```bash
+saved=/root/libvirt-exporter-backup.REPLACE_ME
+path=/etc/libvirt-exporter/clusters.yml
+sudo test -f "$saved$path" && sudo cp -a "$saved$path" "$path"
+```
+
+If a new systemd override did not exist before, move only that new file
+out of the unit directory. Restore any changed web files and the matching
+Prometheus job. For a policy you added on the host, confirm no other
+service needs it before moving it out of the Polkit actions directory.
+Do not remove a policy that was already present.
+
+#### Systemd rollback
+
+The installer attempts to restore the previous binary if its startup
+check fails. It does not undo changes to the unit, credentials or account.
+After restoring the original unit and overrides, check the installed
+version. If you still need to restore the binary, run the following
+with the same `saved` value as above. Skip this block for package installs.
+
+```bash
+bin=/opt/prometheus-libvirt-exporter/prometheus-libvirt-exporter
+sudo test -f "$saved$bin" &&
+  sudo install -m 0755 "$saved$bin" "$bin.restore" &&
+  sudo mv "$bin.restore" "$bin"
+```
+
+Confirm the copy succeeded before restarting. If the service was previously
+running, run `sudo systemctl daemon-reload` followed by
+`sudo systemctl restart prometheus-libvirt-exporter`. Leave a previously
+stopped service stopped. If you changed account IDs, use the
+[account recovery instructions](#fix-an-existing-kolla-account).
+
+#### Docker rollback
+
+For a replacement in **B4b**, inspect `sudo docker ps -a`. Confirm the
+backup exists and the name ending in `-failed` is free. If the new
+container exists, stop it and keep it for diagnosis.
+
+```bash
+sudo docker stop prometheus-libvirt-exporter &&
+  sudo docker rename prometheus-libvirt-exporter prometheus-libvirt-exporter-failed
+```
+
+Once the original name is free, restore the saved container.
+
+```bash
+sudo docker rename prometheus-libvirt-exporter-backup prometheus-libvirt-exporter &&
+  sudo docker start prometheus-libvirt-exporter
+```
+
+**After either rollback**, check the original URL and Prometheus target.
+Repeat [collection verification](#verify-collection) for the collectors
+that were enabled before the change.
 
 ### Missing libvirt monitor action on Kolla
 
-For `Action org.libvirt.unix.monitor is not registered`, run the following
-steps in one Bash session on the compute host. Steps 1–3 only inspect
-the current setup. Step 4 changes the host policy.
+Run these checks only for `Action org.libvirt.unix.monitor is not registered`.
+The **host** may be missing a registration even when the **container**
+has the policy file. Check both in one Bash session on the compute.
+The first three checks only read settings. The copy in **step 4** changes
+the host's access policy for all clients using that Polkit service.
 
 **1. Check whether libvirt uses the host's system D-Bus socket.**
 Libvirt asks Polkit for authorization over D-Bus. Check the socket on
@@ -1417,22 +1668,41 @@ policy=/usr/share/polkit-1/actions/org.libvirt.unix.policy
 sudo docker exec nova_libvirt cat "$policy"
 ```
 
-Look for `org.libvirt.unix.monitor` ([read-only access](https://libvirt.org/auth.html))
-and `org.libvirt.unix.manage` (full management). Check `allow_any`,
-`allow_inactive` and `allow_active` under each action's `defaults`.
-If all three monitor defaults are `yes`, any user who can connect to
-the socket may gain read access. If the monitor action is missing or
-you need exporter-only access, stop and request a restricted policy.
+In the **container XML**, find the `<action id="org.libvirt.unix.monitor">`
+block. This is the [read-only action](https://libvirt.org/auth.html) the
+exporter uses. Also inspect `org.libvirt.unix.manage` if present. Copying
+the file installs every action it contains.
+
+| What you see in the container XML | What it means for the host after copying |
+| --- | --- |
+| No `org.libvirt.unix.monitor` block | Stop. This file cannot register the missing action. |
+| `allow_any`, `allow_inactive` and `allow_active` all set to `yes` for `monitor` | By default, every process that can connect to the socket can monitor domains. This includes processes outside a login session. |
+| `auth_admin_keep` for `manage` | Full management requires administrator authentication by default. Polkit can remember authorization briefly for the same caller and action. |
+
+For exporter-only access, use a restrictive monitor policy with a rule
+for the exporter identity. A rule allowing one user does not restrict
+other users when the default already grants access.
 
 **4. Copy the reviewed policy and verify registration.**
 
-Only if the socket matches, both actions are missing and the defaults are
-acceptable, copy the policy from the trusted Kolla container to the
-[host action directory](https://polkit.pages.freedesktop.org/polkit/polkit.8.html).
+Continue only when all three conditions hold.
+
+- The **host and container** share the D-Bus socket from **step 1**.
+- The **host** registered neither action in **step 2**.
+- The **container file** contains `org.libvirt.unix.monitor` and you accept
+  all its defaults on the host, including any management defaults.
+
+The following commands copy the file into the
+[host action directory](https://polkit.pages.freedesktop.org/polkit/polkit.8.html)
+and ask Polkit to confirm registration.
 
 ```bash
 # Copy from the container to the same path on the host only if absent.
-sudo test ! -e "$policy" && sudo docker cp "nova_libvirt:$policy" "$policy"
+if sudo test -e "$policy" || sudo test -L "$policy"; then
+  echo "Policy path already exists. Review it before making changes."
+else
+  sudo docker cp "nova_libvirt:$policy" "$policy"
+fi
 
 # Ask the host's Polkit service to show the registered monitor action.
 pkaction --action-id org.libvirt.unix.monitor --verbose
@@ -1445,44 +1715,72 @@ authorization rules. Copying the file again will not resolve a denial.
 
 ### Docker check reports rbd info exit status 5
 
-The check queries one eligible active image per cluster. The number alone
-does not identify the cause. Run the [RBD info command](https://docs.ceph.com/en/latest/man/8/rbd/)
-directly to see Ceph's error output. Keep diagnostics local and redact
-internal names, addresses and identifiers before sharing them.
+The check tries `rbd info` on at most one eligible disk per cluster.
+Exit status 5 alone cannot tell you whether the client can read the
+keyring or reach the image. First test the keyring offline. Then test
+access to an attached disk. Both commands below hide the raw Ceph output
+because malformed keyring errors can include the key itself.
 
 Use the Docker image and UID/GID from **steps 1–2**. For Kolla, list
 attached disks and select a `pool/image` belonging to the affected cluster.
 
 ```bash
-sudo docker exec nova_libvirt virsh list
-sudo docker exec nova_libvirt virsh domblklist DOMAIN
+sudo docker exec nova_libvirt virsh -r list
+# Replace DOMAIN with a running domain from the previous command.
+sudo docker exec nova_libvirt virsh -r domblklist DOMAIN
 ```
 
-Replace `DOMAIN` with a running domain name. Set the variables below from
-the matching YAML entry. Use the client ID without `client.`. For automatic
-monitor discovery the command reads the same config file. If the YAML
-specifies `monitors`, add `-m "$mon_host"` before `info` with the matching
-Ceph monitor list, including the protocol prefix for v2 endpoints.
+**1. Check the keyring with the exporter image.** Use the real paths from
+`clusters.yml`. The `client` variable is the YAML `user` value. The Docker
+tag belongs in `image` and the Ceph source belongs in `disk`.
+For explicit monitors, replace `mon_args=()` with the matching endpoints,
+for example `mon_args=(-m 'v2:192.0.2.11:3300,192.0.2.11:6789')`.
 
 ```bash
 conf=/etc/libvirt-exporter/ceph/primary.conf
 client=libvirt-exporter
 keyring=/etc/libvirt-exporter/ceph/primary.client.libvirt-exporter.keyring
 disk='volumes/volume-example'
+mon_args=()
+sudo docker run --rm --network none --read-only \
+  --user "${exporter_user:?run step 2 first}" \
+  --mount type=bind,src=/etc/libvirt-exporter,dst=/etc/libvirt-exporter,readonly \
+  --entrypoint sh "${image:?select the Ceph image first}" -c '
+    command -v ceph-authtool >/dev/null || { echo "Missing ceph-authtool"; exit 1; }
+    test -r "$1" && test -r "$2" || { echo "Check paths and permissions"; exit 1; }
+    ceph-authtool "$2" --list >/dev/null 2>&1
+  ' sh "$conf" "$keyring"
+echo "Keyring check exit=$?"
+```
 
+Exit 0 means this client parsed the file. It does not verify pool access.
+If parsing fails, compare the copy with the trusted original using
+`sudo cmp -s /path/to/original.keyring "$keyring"` and immediately run
+`echo "$?"`. A result of 0 means identical files, 1 means different files
+and 2 means a comparison error. If identical files work with one Ceph
+client but fail with another, [check the client versions](#b1c-verify-the-image-from-either-source)
+and test a compatible image before changing credentials.
+
+**2. Check network access and image permissions.** Use the same variables
+and the exporter network settings. This read-only query discards both
+the image metadata and raw error text.
+
+```bash
 sudo docker run --rm --network host --read-only \
   --cap-drop ALL --security-opt no-new-privileges \
   --user "${exporter_user:?run step 2 first}" \
   --mount type=bind,src=/etc/libvirt-exporter,dst=/etc/libvirt-exporter,readonly \
   --entrypoint rbd "${image:?select the Ceph image first}" \
   --conf "$conf" --id "$client" --keyring "$keyring" \
-  info "$disk" --format json >/dev/null
+  "${mon_args[@]}" info "$disk" --format json >/dev/null 2>&1
 echo "exit=$?"
 ```
 
-If the command succeeds, try another eligible image from the same cluster.
-If it fails, use the first Ceph error to distinguish monitor connectivity,
-authentication and image access problems before changing permissions.
+Exit 0 confirms access to this image only. Retry the image named in the
+exporter log if it differs. For a nonzero result, check the client ID,
+the selected cluster's monitors and pool access. Use
+[the access checks below](#rbd-query-failed-with-info-exit-status-13)
+for exit 13. Never paste raw Ceph diagnostics or keyring contents into a ticket.
 
 ### RBD query failed with info exit status 13
 
@@ -1505,9 +1803,12 @@ does not identify whether local file access, authentication or pool
 permissions failed. No restart is required for these checks.
 
 **1. Identify the failing image and the exact client.** Read the cluster
-name and `pool/image` from the warning. Check the active unit for the
-service user and YAML path. Inspect only the matching YAML entry locally.
-Do not print keyring contents.
+name and `pool/image` from the warning if available. A preflight check
+may omit the disk name. In that case [find an active disk](#verify-collection).
+
+**Docker users** can use the [temporary container checks](#docker-check-reports-rbd-info-exit-status-5)
+above for exit 13 as well. The following commands are for **systemd**.
+Check the active unit for the service user and YAML path.
 
 ```bash
 sudo systemctl show prometheus-libvirt-exporter -p User -p Group -p ExecStart
@@ -1516,16 +1817,17 @@ sudo systemctl show prometheus-libvirt-exporter -p User -p Group -p ExecStart
 **2. Run the same read-only query as the service user.** The example
 uses the primary cluster from this guide with automatic monitor discovery.
 Replace the paths, client ID and image with the values for the failing
-cluster. Use the ID without the `client.` prefix. If the YAML contains
-explicit `monitors`, set `mon` to those comma-separated endpoints instead
-of using `ceph-conf`. Use the `v2:` prefix for port 3300.
+cluster. Use the ID without the `client.` prefix. If YAML sets
+`monitors`, replace `mon_args=()` with the matching list, for example
+`mon_args=(-m 'v2:192.0.2.11:3300,192.0.2.11:6789')`.
 
 ```bash
 svc=libvirt-exporter
 conf=/etc/libvirt-exporter/ceph/primary.conf
 keyring=/etc/libvirt-exporter/ceph/primary.client.libvirt-exporter.keyring
 client=libvirt-exporter
-image=volumes/volume-UUID
+disk=volumes/volume-UUID
+mon_args=()
 
 # Inspect permissions along the entire path without reading the secrets.
 sudo namei -l "$conf" "$keyring"
@@ -1533,18 +1835,14 @@ sudo -u "$svc" test -r "$conf" && echo 'Config readable' || echo 'STOP: config u
 sudo -u "$svc" test -r "$keyring" && echo 'Keyring readable' || echo 'STOP: keyring unreadable'
 ```
 
-Continue only when both files are readable. Keep standard error visible.
+Continue only when both files are readable. This test hides raw Ceph
+errors because they can include key material.
 
 ```bash
-mon=$(sudo -u "$svc" ceph-conf -c "$conf" -n "client.$client" --lookup mon_host) &&
-  sudo -u "$svc" rbd --conf "$conf" --id "$client" -m "$mon" \
-    --keyring "$keyring" info "$image" --format json >/dev/null
+sudo -u "$svc" rbd --conf "$conf" --id "$client" "${mon_args[@]}" \
+  --keyring "$keyring" info "$disk" --format json >/dev/null 2>&1
 echo "exit=$?"
 ```
-
-For Docker, run the two Ceph commands with
-`sudo docker exec prometheus-libvirt-exporter` in place of `sudo -u "$svc"`.
-Use the paths inside the container.
 
 **3. Follow the first failing check.**
 

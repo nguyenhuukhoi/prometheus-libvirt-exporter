@@ -12,8 +12,18 @@ The exporter serves Prometheus metrics at `/metrics` on port 9000. It uses
 the read-only libvirt socket by default. Restrict network access to your
 monitoring system because labels include tenant names and identifiers.
 
-Read the [1.3.0 release notes](RELEASE_NOTES.md) before upgrading an
-existing systemd service or updating Prometheus targets.
+## Choose where to start
+
+| What do you want to do? | Start here |
+| --- | --- |
+| Monitor VMs and Ceph disks from Docker | [Docker on the compute](docs/ceph-rbd.md#option-b-docker). A registry image is enough for manual setup. |
+| Monitor VMs and Ceph disks from a host service | [Systemd on the compute](docs/ceph-rbd.md#option-a-systemd) |
+| Install without Ceph | [Build a binary](#build-and-run) or [use a Docker image](#check-access-and-install-on-a-linux-compute) |
+| Upgrade a running exporter | [Release notes](RELEASE_NOTES.md) and [save a rollback copy](docs/ceph-rbd.md#before-changing-an-existing-installation) |
+| Add a password or TLS | [Protect the endpoint](docs/web-config.md) |
+
+Run one exporter per compute. With Kolla, libvirt stays in `nova_libvirt`
+whether the exporter runs on the host or in its own container.
 
 ## Build and run
 
@@ -35,13 +45,22 @@ CGO_ENABLED=0 go build -trimpath -mod=vendor \
   -o prometheus-libvirt-exporter .
 ```
 
-Optionally run `go test -mod=vendor -race ./...` to check for data races.
-On Linux this requires cgo and a C compiler. The first command below
-prints the version and revision, then exits. The second starts the exporter.
+Check that the binary runs. The output includes its version and Git revision.
 
 ```sh
 ./prometheus-libvirt-exporter --version
-./prometheus-libvirt-exporter --web.listen-address=:9000
+```
+
+The optional test `go test -mod=vendor -race ./...` requires cgo
+and a C compiler on Linux.
+
+**Optional local test.** If port 9000 is free, run this as a user allowed
+to read libvirt. In another terminal on the same compute, open
+`http://127.0.0.1:9000/metrics` and look for
+`libvirt_exporter_scrape_success 1`. Press Ctrl+C before installing a service.
+
+```sh
+./prometheus-libvirt-exporter --web.listen-address=127.0.0.1:9000
 ```
 
 `:9000` listens on all interfaces. Restrict TCP port 9000 to trusted
@@ -59,20 +78,24 @@ on 9180, preserve the old port with an ExecStart override or migrate the
 Prometheus target first. Check `systemctl cat prometheus-libvirt-exporter`
 for an older unit in /etc that may shadow the unit in /usr/lib.
 
-The systemd service uses an unprivileged identity. On Kolla, provision
-a static user named `libvirt-exporter` with a UID and primary GID known to nova_libvirt
-and authorize only read-only monitoring (`org.libvirt.unix.monitor` for
-Polkit). Verify that the action exists on the host and that the same
-numeric IDs are safe to use on both sides. A socket with mode 0777 can
-still require authentication. Use a systemd drop-in with `DynamicUser=no`
-for a static account. Do not grant manage privileges or Docker access.
+**Package or installer?** The packaged systemd unit runs the binary in
+`/usr/bin` with `DynamicUser=yes`. The installer below uses a static
+account and a binary in `/opt`. Update a packaged installation with
+your package manager. If Kolla requires stable IDs for a packaged unit,
+[prepare the host account](docs/ceph-rbd.md#a2a-kolla-with-nova_libvirt)
+and set `DynamicUser=no` in a systemd override for that account.
+
+The exporter only needs read access to libvirt. Even when the socket is
+writable by everyone, [Polkit can still check access](docs/ceph-rbd.md#missing-libvirt-monitor-action-on-kolla).
+Keep the exporter account out of the Docker group.
 
 ### Check access and install on a Linux compute
 
-On the compute, choose **one** way to run the exporter. The script
-looks for a running `nova_libvirt` with Docker, then Podman, and assumes
-native libvirt if neither is found. Restrict TCP port 9000 to trusted
-scrapers before installing. Both modes listen on all interfaces.
+Run `install.sh` on the compute host. It looks for `nova_libvirt` in Docker,
+then Podman. If neither lookup succeeds, it assumes native libvirt.
+For a new installation, restrict TCP port 9000 to trusted scrapers first.
+The examples below start a service on all interfaces. Choose **one**.
+For Ceph, go directly to the [Ceph guide](docs/ceph-rbd.md) before starting.
 
 | Libvirt | Exporter | How the installer selects a user |
 | --- | --- | --- |
@@ -104,21 +127,22 @@ image first and pass `--image REPOSITORY:TAG`. The image must support
 sudo ./install.sh --docker
 ```
 
-**Check without installing** by adding `--check-only` to either command.
-This uses the actual binary or a temporary container and never opens
-port 9000. A host account must already exist when the selected mode
-uses one. Every install also runs this check automatically.
+**Check access without starting a service.** Add `--check-only` to the
+command you chose. This runs the candidate binary or a temporary container
+without opening a port. If the mode needs a host account, create it first.
+The installer repeats the check during installation.
 
-```sh
-# Choose the command matching your deployment. Omit --ceph-config for libvirt alone.
-sudo ./install.sh --systemd --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
-sudo ./install.sh --docker --check-only --ceph-config /etc/libvirt-exporter/clusters.yml
-```
+| Deployment | Check command for libvirt alone |
+| --- | --- |
+| Systemd | `sudo ./install.sh --systemd --check-only` |
+| Docker with a local image | `sudo ./install.sh --docker --image "$image" --check-only` |
 
-Remove only `--check-only` to install with Ceph. The host needs
-`ceph-common` for systemd. Docker selects the Ceph image by default when
-`--ceph-config` is present. See the [Ceph guide](docs/ceph-rbd.md)
-for keyring permissions, registry images and manual deployment.
+For Docker, set `image` to the local tag or digest first. For Ceph, add
+`--ceph-config /etc/libvirt-exporter/clusters.yml` to both the check and
+installation commands. Without `--image`, the script selects
+`prometheus-libvirt-exporter:local-ceph` when that file is specified.
+See [systemd setup](docs/ceph-rbd.md#option-a-systemd) or
+[Docker setup](docs/ceph-rbd.md#option-b-docker) for the required files.
 
 - Use `--runtime host|docker|podman` to specify where **libvirt** runs.
   For example, `--docker --runtime podman` runs the exporter with Docker
@@ -200,22 +224,20 @@ Run one exporter per compute. Choose [install on the host](docs/ceph-rbd.md#opti
 [upgrade an existing service](docs/ceph-rbd.md#upgrade-an-existing-systemd-service).
 Each path includes its own checks.
 
-The Docker `ceph` target defaults to Squid (19.x). Choose `reef`,
-`squid` or `tentacle` with `--build-arg CEPH_RELEASE=...`. Optionally
-pin the client with `--build-arg CEPH_VERSION=19.2.3`. For an upstream
-version unavailable in the distro repositories, use
-`--build-arg CEPH_SOURCE=official --build-arg CEPH_VERSION=20.2.5`.
-See
-[Ceph image builds](docs/ceph-rbd.md#1-select-and-check-one-image)
-for package versions and examples. The default scratch image remains
-libvirt-only.
+Ceph collection is optional. It works alongside the normal VM metrics
+without installing anything in the guest. The exporter needs a read-only
+Ceph client, its keyring and the Ceph command-line tools. For systemd,
+install `ceph-common` on the host. For Docker, use the `ceph` build target.
+The default scratch image has no Ceph tools.
 
-Build the whole Go package. Existing libvirt metrics are enabled as before.
-RBD collection is off by default and requires no guest agent. When enabled,
-the exporter needs the `rbd` CLI in its own PATH, a Ceph configuration
-and a readable client keyring. Use the Docker target `ceph` for CLI support.
-Use a dedicated client with read access to the intended pools. A keyring
-inside a separate Nova container is not automatically available to the exporter.
+| Docker build choice | Result |
+| --- | --- |
+| [Distribution packages](docs/ceph-rbd.md#distribution-packages) | Defaults to Squid. Select `reef`, `squid` or `tentacle` with `CEPH_RELEASE`. Only versions in that distribution's package repositories are available. |
+| [Official Ceph](docs/ceph-rbd.md#official-ceph) | Use `--build-arg CEPH_SOURCE=official --build-arg CEPH_VERSION=20.2.5` for the upstream client. |
+
+**Existing single-cluster installations only.** The following example
+runs the binary directly. Replace the paths, client ID and pools before
+use. If you followed the YAML guide, skip this example.
 
 ```sh
 ./prometheus-libvirt-exporter \
@@ -230,14 +252,14 @@ inside a separate Nova container is not automatically available to the exporter.
 
 Use the client ID without the `client.` prefix. Omit `--ceph.keyring` for
 Ceph's default lookup. Set the pool list to match your deployment. An empty
-list permits all accessible pools. These flags select a single cluster.
-For [multiple Ceph clusters](docs/ceph-rbd.md#multiple-ceph-clusters),
-use `--collector.ceph-rbd --ceph.config.file=/etc/libvirt-exporter/clusters.yml`
-instead. At startup the exporter reads each cluster's `mon_host` with
-`ceph-conf` unless an explicit `monitors` list is supplied. Install
-`ceph-common` where the exporter runs. Both modes accept libvirt RBD
-sources of the form `pool/image`.
-Namespaced images, inactive domains and non-RBD disks are not queried.
+list permits all accessible pools.
+
+**YAML works for one or more clusters.** Pass `--collector.ceph-rbd`
+and `--ceph.config.file=/etc/libvirt-exporter/clusters.yml` together.
+Remove the individual Ceph settings above when using YAML. The exporter
+reads the monitors from each config with `ceph-conf` unless you supply
+`monitors`. See [how disks are matched](docs/ceph-rbd.md#how-disks-are-matched-to-clusters).
+Only active domains with RBD sources in `pool/image` form are eligible.
 
 ## Metrics
 
@@ -302,30 +324,26 @@ for labels set by the exporter.
 
 Read the eight `libvirt_domain_rbd_*` gauges directly in PromQL. Counts
 can decrease between scans. See the [Ceph guide](docs/ceph-rbd.md#rbd-metrics)
-for disk allocation, scan freshness and [shared image queries](docs/ceph-rbd.md#rbd-metric-labels).
+for disk allocation, scan freshness and [shared image queries](docs/ceph-rbd.md#used-gib-per-pool-counting-shared-images-once).
 
 ## Example
 
-```
-libvirt_domain_block_stats_read_requests_total{domain="instance-000070dc",host="cmp001.inspurcloud.com",instanceId="d**08b-46c7-4b51-90e8-b43934c61756",instanceName="SLB-POD-webappslb7c8356fe-1266-42a3-a221-40388e52ac0c-1",flavorName="c1.micro",projectId="3b5c57***bbb6361807ae1368c",projectName="hk",source_file="",target_device="vda",userId="ed5d5ba4cdf0445387e2914f46e96e0c",userName="11**69-e7cf-406d-8f49-da9883e4546e"} 718219
-libvirt_domain_block_stats_write_requests_total{domain="instance-00006e36",host="cmp001.inspurcloud.com",instanceId="4a0**7-33cb-4067-8eb8-fe2f7c2f27b5",instanceName="centos7.3_0201",flavorName="c1.micro",projectId="3b5****2f4c2bbb6361807ae1368c",projectName="hk",source_file="",target_device="vdb",userId="adf***845ee8c470f7497fb01e7",userName="ebs"} 0
-libvirt_domain_info_cpu_time_seconds_total{domain="instance-000073be",host="cmp001.inspurcloud.com",instanceId="07340**d-be0c-4394-a3f4-4a49d56a853b",instanceName="CPS-201912915505",flavorName="c1.micro",projectId="894c**8b5bc4247c3a1841e5ff43d0d88",projectName="z**gyan",userId="51efbb**96742a58a69236a5fc8d5e3",userName="zh**an"} 0
-libvirt_domain_block_stats_read_bytes_total{domain="instance-00005b9a",host="cmp001.inspurcloud.com",instanceId="7**531f-3b18-4245-a312-5530f0006159",instanceName="BM_VM_Ubuntu1604",flavorName="c1.micro",projectId="14078***e64945b02363661eb9e769",projectName="admin",source_file="",target_device="vdb",userId="99e8***5b54c63bbe67799c9118d15",userName="cps"} 0
-libvirt_domain_block_stats_read_bytes_total{domain="instance-00006269",host="cmp001.inspurcloud.com",instanceId="fd6**6e-7912-4931-ac49-202865eb8dcf",instanceName="horizon-test",flavorName="c1.micro",projectId="0c6a**d9af346c1aebc3db3938aa255",projectName="sjt",source_file="",target_device="vda",userId="5ea973cad**b1eb593ee8b9ff21",userName="sjt"} 3.48270592e+08
-libvirt_domain_block_stats_read_bytes_total{domain="instance-00006269",host="cmp001.inspurcloud.com",instanceId="f**76e-7912-4931-ac49-202865eb8dcf",instanceName="horizon-test",flavorName="c1.micro",projectId="0c6a6**346c1aebc3db3938aa255",projectName="sjt",source_file="",target_device="vdb",userId="5ea973c**4a0fb1eb593ee8b9ff21",userName="sjt"} 0
-libvirt_domain_info_maximum_memory_bytes{domain="instance-0000635f",host="cmp001.inspurcloud.com",instanceId="ac2**2-e802-4dd6-ad31-68376830154f",instanceName="guo.qos.test",flavorName="c1.micro",projectId="140**5de64945b02363661eb9e769",projectName="admin",userId="e1a5c2d73**f80866838fd20e102",userName="guo**ing"} 1.073741824e+09
-libvirt_domain_info_maximum_memory_bytes{domain="instance-000063bf",host="cmp001.inspurcloud.com",instanceId="0**d40-08f8-4ee6-815f-dbce6549b939",instanceName="jiasr-firewall-勿删",flavorName="c1.micro",projectId="65**f362f749ce95237cbd08c30edf",projectName="vpc",userId="11c9**8341443592128de9b33f1c16",userName="vpc"} 4.294967296e+09
-libvirt_domain_info_memory_usage_bytes{domain="instance-000066a1",host="cmp001.inspurcloud.com",instanceId="67**91-0076-4847-a272-a0209163af95",instanceName="centos7_qga_guo",flavorName="c1.micro",projectId="76**8a6c648068d082c467e88fba6",projectName="gaoss",userId="0d4**7463b45a0b9c882c3355ac341",userName="gaoss"} 1.073741824e+09
-libvirt_domain_info_memory_usage_bytes{domain="instance-00006a4c",host="cmp001.inspurcloud.com",instanceId="7**eb3-aa72-4235-9c4f-083cc9bce7a8",instanceName="CKSgaossmove3",flavorName="c1.micro",projectId="766**6c648068d082c467e88fba6",projectName="gaoss",userId="0d**47463b45a0b9c882c3355ac341",userName="gaoss"} 2.147483648e+09
-libvirt_domain_interface_stats_receive_bytes_total{domain="instance-00006ecf",host="cmp001.inspurcloud.com",instanceId="5c6**9-037a-4b97-95ea-5521414e0ff0",instanceName="testvpc2",flavorName="c1.micro",projectId="3b5c**2f4c2bbb6361807ae1368c",projectName="hk",source_bridge="qbr693de2e9-f7",target_device="tap693de2e9-f7",userId="adf255d1f79**e8c470f7497fb01e7",userName="ebs"} 0
-libvirt_domain_interface_stats_receive_errors_total{domain="instance-00006ae5",host="cmp001.inspurcloud.com",instanceId="3**512-d362-4352-8b08-bc84405655f9",instanceName="SLB-LVS-SHARED-pod-0000001093-2",flavorName="c1.micro",projectId="4db6**2442bab42e06a0d6932fbb",projectName="slb-shared",source_bridge="qbr5c166814-65",target_device="tap5c166814-65",userId="1990c921****931a2fadcc4e",userName="slb-admin"} 0
-libvirt_domain_interface_stats_receive_packets_total{domain="instance-000066a1",host="cmp001.inspurcloud.com",instanceId="6**291-0076-4847-a272-a0209163af95",instanceName="centos7_qga_guo",flavorName="c1.micro",projectId="7**0cb8a6c648068d082c467e88fba6",projectName="gaoss",source_bridge="qbr3a9f355a-92",target_device="tap3a9f355a-92",userId="0d**47463b45a0b9c882c3355ac341",userName="gaoss"} 31459
-libvirt_domain_interface_stats_receive_packets_total{domain="instance-000073a0",host="cmp001.inspurcloud.com",instanceId="a**f9db-8767-4bd4-99a7-bdf96ee03384",instanceName="ECS-DLY-test",flavorName="c1.micro",projectId="766b0**6c648068d082c467e88fba6",projectName="gaoss",source_bridge="qbr9f38cb1f-9a",target_device="tap9f38cb1f-9a",userId="0d4**463b45a0b9c882c3355ac341",userName="gaoss"} 1
-libvirt_domain_interface_stats_transmit_bytes_total{domain="instance-000070f4",host="cmp001.inspurcloud.com",instanceId="c**7e1-9cff-445e-b196-3c3b148088e8",instanceName="SLB-POD-SLB-201902140946333-1",flavorName="c1.micro",projectId="3b**d6102f4c2bbb6361807ae1368c",projectName="hk",source_bridge="qbr1f4ecfdb-9f",target_device="tap1f4ecfdb-9f",userId="e**a4cdf0445387e2914f46e96e0c",userName="11190**-e7cf-406d-8f49-da9883e4546e"} 3.399858e+06
-libvirt_domain_interface_stats_transmit_drops_total{domain="instance-000074e1",host="cmp001.inspurcloud.com",instanceId="32**dc-77e5-430e-a9be-24cbc5d85fe3",instanceName="ECS-2019225165058",flavorName="c1.micro",projectId="894c**c4247c3a1841e5ff43d0d88",projectName="zh**an",source_bridge="qbr6bf53fe6-2f",target_device="tap6bf53fe6-2f",userId="068dd**03b49a485b39d33ac4ba80e",userName="223f6fac-***447-ba2e-ee42ab125148"} 0
-libvirt_domain_interface_stats_transmit_packets_total{domain="instance-00006a4c",host="cmp001.inspurcloud.com",instanceId="**6eb3-aa72-4235-9c4f-083cc9bce7a8",instanceName="CKSgaossmove3",flavorName="c1.micro",projectId="7***a6c648068d082c467e88fba6",projectName="gaoss",source_bridge="qbraeea3b2f-d2",target_device="tapaeea3b2f-d2",userId="0d461f4746***9c882c3355ac341",userName="gaoss"} 0
-libvirt_domain_state_code{domain="instance-0000722f",host="cmp001.inspurcloud.com",instanceId="7d1***d-f95d-45a7-af99-8b6d917c1bda",instanceName="retrytest",flavorName="c1.micro",projectId="766***a6c648068d082c467e88fba6",projectName="gaoss",stateDesc="the domain is running",userId="0d4***7463b45a0b9c882c3355ac341",userName="gaoss"} 1
-libvirt_domain_state_code{domain="instance-000074ed",host="cmp001.inspurcloud.com",instanceId="53**4-f150-45f8-bba0-009cd47e1013",instanceName="SLB-POD-yaoyifei-test-1",flavorName="c1.micro",projectId="3b5c57d610**bbb6361807ae1368c",projectName="hk",stateDesc="the domain is running",userId="ed5**f0445387e2914f46e96e0c",userName="1***-e7cf-406d-8f49-da9883e4546e"} 1
-libvirt_domain_state_code{domain="instance-000074f0",host="cmp001.inspurcloud.com",instanceId="e**db-f688-4460-81a5-9a6383bb1399",instanceName="ECS-201922695542",flavorName="c1.micro",projectId="8**c4247c3a1841e5ff43d0d88",projectName="z**an",stateDesc="the domain is running",userId="068***603b49a485b39d33ac4ba80e",userName="2***-cacf-4447-ba2e-ee42ab125148"} 1
+Run this on the compute for a local HTTP listener. For HTTPS, follow
+[the authenticated check](docs/web-config.md#exporter-side).
 
+```sh
+curl -fsS http://127.0.0.1:9000/metrics | grep -E '^libvirt_(exporter_scrape_success |domains_number\{|domain_rbd_collector_disks\{)'
 ```
+
+Example output for one compute with two domains and three RBD attachments
+after the first scan finishes.
+
+```text
+libvirt_exporter_scrape_success 1
+libvirt_domains_number{host="compute01.example.org"} 2
+libvirt_domain_rbd_collector_disks{ceph_cluster="primary",host="compute01.example.org"} 3
+```
+
+The first line confirms that libvirt collection succeeded. The last line
+counts discovered disks. [Verify RBD usage](docs/ceph-rbd.md#verify-collection)
+separately. Without Ceph enabled, the last line is absent.
