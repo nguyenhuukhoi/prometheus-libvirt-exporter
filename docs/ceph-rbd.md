@@ -483,6 +483,10 @@ build selects the latest matching package in the distribution repositories.
 The example uses host networking because some Kolla hosts disable the
 Docker bridge. On a standard Docker host you can omit `--network=host`.
 
+Choose **one** build command below.
+
+**Without a proxy**
+
 ```sh
 release=squid
 image="libvirt-exporter:$(git rev-parse --short HEAD)-$release"
@@ -491,8 +495,39 @@ sudo docker build --network=host -f docker/Dockerfile --target ceph \
   --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
 ```
 
-For a custom version set the build argument `--build-arg CEPH_VERSION=19.2.3`
-alongside `CEPH_RELEASE=squid` in the command above. If building elsewhere,
+**With a proxy**
+
+Use this command when `apt-get` needs a proxy to download Ceph packages.
+If your current shell already exports the lowercase variables below,
+skip the three `export` lines. Otherwise replace the example proxy and
+include your internal registry in `no_proxy`.
+
+```bash
+export http_proxy='http://proxy.example.com:3128'
+export https_proxy='http://proxy.example.com:3128'
+export no_proxy='localhost,127.0.0.1,::1,registry.example.com'
+
+release=squid
+image="libvirt-exporter:$(git rev-parse --short HEAD)-$release"
+sudo --preserve-env=http_proxy,https_proxy,no_proxy \
+  docker build --network=host -f docker/Dockerfile --target ceph \
+  --build-arg http_proxy \
+  --build-arg https_proxy \
+  --build-arg no_proxy \
+  --build-arg CEPH_RELEASE="$release" \
+  --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
+```
+
+**Timeout pulling `docker/dockerfile:1` or a base image?** Docker needs
+registry access before it can run `apt-get`. The [proxy build arguments](https://docs.docker.com/build/building/variables/#proxy-arguments)
+apply to commands inside the build. For the default Docker builder, test
+registry access on the same host with `sudo docker pull docker/dockerfile:1`.
+If that also times out, check the [Docker daemon proxy](https://docs.docker.com/engine/daemon/proxy/)
+and network access. On a running Kolla compute, avoid restarting Docker
+just to build an image. You can build on another host instead.
+
+**For either build**, add `--build-arg CEPH_VERSION=19.2.3` alongside
+`CEPH_RELEASE=squid` to select a specific version. If building elsewhere,
 transfer the image and matching `install.sh` to the compute and set `image`
 to the local tag there.
 
