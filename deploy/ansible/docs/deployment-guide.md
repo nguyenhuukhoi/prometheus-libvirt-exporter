@@ -182,6 +182,23 @@ compute01 : ok=36  changed=5  unreachable=0  failed=0
 | `changed` above 0 | Something changed. A first installation usually shows 5 |
 | `changed=0` | Nothing new, the container was left alone |
 
+### Deploy while Ceph does not work
+
+By default a wrong Ceph key or an unreachable cluster stops `deploy` before the container is replaced. To deploy anyway and collect at least the libvirt metrics, set this in `vars/site.yml`, or add `-e libvirt_exporter_ceph_required=false` for one run:
+
+```yaml
+libvirt_exporter_ceph_required: false    # default true
+```
+
+| Error | `true` (default) | `false` |
+|---|---|---|
+| Wrong key, no permission on the pool, Ceph unreachable | Stops | Warns and deploys |
+| libvirt cannot be read, `web.yml` is invalid | Stops | Stops |
+| `ceph.conf` is broken or has no `mon_host` | Stops | Stops, because the exporter cannot start with it |
+| `ceph.conf` or the keyring is missing on the Ansible machine | Stops | Stops |
+
+RBD usage appears by itself at the next scan once Ceph works again. If the key was wrong, replace the keyring and run `deploy` again. With `false`, `deploy` and `check` no longer report RBD errors, so alert on `libvirt_domain_rbd_collector_errors > 0` in Prometheus.
+
 ## Step 6. Verify (Ansible machine)
 
 ```bash
@@ -410,5 +427,5 @@ These two commands run on every compute in the inventory. Add `--limit` here too
 | `port 9000 is used by pid ...` | Another program holds the port, usually the old exporter. Stop it with `systemctl stop`, even if it is a container managed by systemd (after a plain `docker stop`, systemd starts it again), or change `libvirt_exporter_port` |
 | `port 9000 is used by pid ...` shows an exporter that an older version of this role deployed | That container was named `libvirt-exporter`. Run `docker rm -f libvirt-exporter` on the compute, then deploy. The metrics pause until the new container is up |
 | `read mon_host: ceph-conf for ... exit status 1` | The file in `conf` has no `mon_host`, is empty, has a syntax error, or is really a keyring. Check with `grep mon_host <file>`. The cluster `name` does not have to match anything |
-| It stops at the access test | Wrong user, keyring or pool. The old container and configuration are intact. Fix it and deploy again |
+| It stops at the access test | Wrong user, keyring or pool. The old container and configuration are intact. Fix it and deploy again. To deploy without Ceph, see [Deploy while Ceph does not work](#deploy-while-ceph-does-not-work) |
 | You changed a variable but still get the old version | You edited the wrong file. Check `cat vars/site.yml` before deploying |

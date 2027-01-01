@@ -21,6 +21,7 @@ Every default is in [defaults/main.yml](../roles/libvirt-exporter/defaults/main.
 | `libvirt_exporter_extra_args` | `[]` | Extra flags, for example `["--web.max-requests=10"]` |
 | `libvirt_exporter_extra_volumes`, `_environment` | empty | Extra mounts and environment variables |
 | `libvirt_exporter_enable_ceph` | `true` | Enables RBD collection |
+| `libvirt_exporter_ceph_required` | `true` | `false`: a Ceph error only gives a warning and the exporter is still deployed, see [Deploy while Ceph does not work](deployment-guide.md#deploy-while-ceph-does-not-work) |
 | `libvirt_exporter_ceph_clusters` | one cluster, `primary` | List of clusters: `name`, `conf`, `user`, `keyring`, `pools`; optional `monitors`, `refresh_interval`, `timeout` |
 | `libvirt_exporter_ceph_refresh_interval`, `_ceph_timeout` | `10m`, `20s` | Defaults for every cluster |
 | `libvirt_exporter_web_config`, `_web_files` | empty | `web.yml` (password, TLS) and its certificates, see [how to enable them](deployment-guide.md#enable-a-password-and-https-optional) |

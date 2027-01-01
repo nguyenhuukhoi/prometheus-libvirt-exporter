@@ -21,6 +21,7 @@ Mặc định của mọi biến nằm trong [defaults/main.yml](../../roles/lib
 | `libvirt_exporter_extra_args` | `[]` | Cờ thêm, ví dụ `["--web.max-requests=10"]` |
 | `libvirt_exporter_extra_volumes`, `_environment` | rỗng | Mount và biến môi trường thêm |
 | `libvirt_exporter_enable_ceph` | `true` | Bật thu thập RBD |
+| `libvirt_exporter_ceph_required` | `true` | `false`: Ceph lỗi chỉ cảnh báo, vẫn deploy exporter, xem [Deploy khi Ceph đang lỗi](deployment-guide.md#deploy-khi-ceph-đang-lỗi) |
 | `libvirt_exporter_ceph_clusters` | 1 cụm `primary` | Danh sách cụm: `name`, `conf`, `user`, `keyring`, `pools`; tuỳ chọn `monitors`, `refresh_interval`, `timeout` |
 | `libvirt_exporter_ceph_refresh_interval`, `_ceph_timeout` | `10m`, `20s` | Mặc định cho mọi cụm |
 | `libvirt_exporter_web_config`, `_web_files` | rỗng | `web.yml` (mật khẩu, TLS) và chứng chỉ đi kèm, xem [cách bật](deployment-guide.md#bật-mật-khẩu-và-https-không-bắt-buộc) |

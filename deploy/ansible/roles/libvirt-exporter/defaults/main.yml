@@ -67,6 +67,10 @@ libvirt_exporter_web_files: []
 # Ceph RBD collector
 ####################
 libvirt_exporter_enable_ceph: true
+# false = a wrong key or an unreachable cluster only gives a warning, and the
+# exporter is deployed with the libvirt metrics. Libvirt must still work, and a
+# ceph.conf that the exporter cannot start with still stops the deployment.
+libvirt_exporter_ceph_required: true
 libvirt_exporter_ceph_refresh_interval: "10m"
 libvirt_exporter_ceph_timeout: "20s"
 libvirt_exporter_ceph_config_dir: "/etc/libvirt-exporter"
@@ -98,6 +102,7 @@ libvirt_exporter_verify: true
 libvirt_exporter_verify_retries: 30
 libvirt_exporter_verify_delay: 5
 # Fail when the RBD scan reports errors or disks on unknown clusters.
+# Ignored when libvirt_exporter_ceph_required is false.
 libvirt_exporter_verify_rbd_strict: true
 
 ####################

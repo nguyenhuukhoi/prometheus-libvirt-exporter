@@ -182,6 +182,23 @@ compute01 : ok=36  changed=5  unreachable=0  failed=0
 | `changed` lớn hơn 0 | Có thay đổi. Lần cài đầu thường là 5 |
 | `changed=0` | Không có gì mới, container giữ nguyên |
 
+### Deploy khi Ceph đang lỗi
+
+Mặc định, sai key Ceph hoặc không tới được Ceph thì `deploy` dừng trước khi thay container. Muốn vẫn deploy để có ít nhất số liệu libvirt thì đặt biến này trong `vars/site.yml`, hoặc thêm `-e libvirt_exporter_ceph_required=false` cho một lần chạy:
+
+```yaml
+libvirt_exporter_ceph_required: false    # mặc định true
+```
+
+| Lỗi | `true` (mặc định) | `false` |
+|---|---|---|
+| Sai key, thiếu quyền vào pool, không tới được Ceph | Dừng | Cảnh báo rồi deploy tiếp |
+| Không đọc được libvirt, `web.yml` sai | Dừng | Dừng |
+| `ceph.conf` hỏng hoặc thiếu `mon_host` | Dừng | Dừng, vì exporter không khởi động được với file này |
+| Thiếu file `ceph.conf` hoặc keyring trên máy chạy Ansible | Dừng | Dừng |
+
+Khi Ceph hoạt động lại, số liệu RBD tự có ở lượt quét kế tiếp. Nếu do sai key thì thay keyring rồi chạy lại `deploy`. Khi đặt `false`, `deploy` và `check` không báo lỗi RBD nữa, nên hãy đặt cảnh báo `libvirt_domain_rbd_collector_errors > 0` trong Prometheus.
+
 ## Bước 6. Kiểm tra (máy chạy Ansible)
 
 ```bash
@@ -410,5 +427,5 @@ Hai lệnh này chạy trên mọi compute trong inventory. Chỉ gỡ một com
 | `port 9000 is used by pid ...` | Chương trình khác giữ cổng, thường là exporter cũ. Dừng nó bằng `systemctl stop`, kể cả khi nó là container do systemd quản lý (chỉ `docker stop` thì systemd bật lại), hoặc đổi `libvirt_exporter_port` |
 | `port 9000 is used by pid ...` chỉ vào exporter do bản role cũ cài | Container đó tên `libvirt-exporter`. Chạy `docker rm -f libvirt-exporter` trên compute rồi deploy. Số liệu tạm ngắt tới khi container mới chạy |
 | `read mon_host: ceph-conf for ... exit status 1` | File ở dòng `conf` không có `mon_host`, bị rỗng, sai cú pháp, hoặc ghi nhầm file keyring. Kiểm bằng `grep mon_host <file>`. Tên cụm (`name`) không cần trùng với gì |
-| Dừng ở bước thử quyền | Sai user, keyring hoặc pool. Container và cấu hình cũ vẫn nguyên. Sửa rồi deploy lại |
+| Dừng ở bước thử quyền | Sai user, keyring hoặc pool. Container và cấu hình cũ vẫn nguyên. Sửa rồi deploy lại. Muốn deploy khi Ceph chưa dùng được, xem [Deploy khi Ceph đang lỗi](#deploy-khi-ceph-đang-lỗi) |
 | Sửa biến rồi deploy mà vẫn ra bản cũ | Sửa nhầm file. Xem lại `cat vars/site.yml` trước khi deploy |

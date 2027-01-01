@@ -23,6 +23,9 @@ libvirt_exporter_install_polkit_action: true
 
 # Ceph, one entry per cluster
 libvirt_exporter_enable_ceph: true
+# false = deploy even when Ceph does not work, with the libvirt metrics only.
+# Default true: a Ceph error stops the deployment before anything is replaced.
+# libvirt_exporter_ceph_required: true
 # Minimum time between two scans of the RBD disks, default 10m
 # libvirt_exporter_ceph_refresh_interval: "10m"
 libvirt_exporter_ceph_clusters:

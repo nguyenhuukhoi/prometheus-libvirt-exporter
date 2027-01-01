@@ -4,6 +4,17 @@
 # it reads at its next start untouched.
 - name: Test libvirt and Ceph access
   become: true
+  vars:
+    libvirt_exporter_access_output: >-
+      {{ (libvirt_exporter_access.msg | default('')) ~ '\n'
+         ~ ((libvirt_exporter_access.container | default({}, true)).Output | default('')) }}
+    libvirt_exporter_access_failures: "{{ libvirt_exporter_access_output | regex_findall('\\[FAIL\\] [^\\n]*') | unique }}"
+    # Errors that the exporter survives. It cannot start with a broken ceph.conf,
+    # which is reported as "Ceph configuration:".
+    libvirt_exporter_access_ceph_only: >-
+      {{ libvirt_exporter_access_failures | length > 0
+         and libvirt_exporter_access_failures
+             | reject('match', '\[FAIL\] Ceph (?!configuration:)') | list | length == 0 }}
   block:
     - name: Remove leftovers of an interrupted run
       ansible.builtin.file:
@@ -42,8 +53,15 @@
       ansible.builtin.fail:
         msg:
           - "The exporter cannot reach libvirt or Ceph. The running container and its configuration were not changed. Fix the variables and deploy again."
-          - "{{ libvirt_exporter_access.msg | default('') }}"
-          - "{{ (libvirt_exporter_access.container | default({}, true)).Output | default('') }}"
+          - "{{ libvirt_exporter_access_ceph_only | bool | ternary('Only Ceph failed. To deploy without it, set libvirt_exporter_ceph_required to false.', '') }}"
+          - "{{ libvirt_exporter_access_output }}"
+      when: libvirt_exporter_ceph_required | bool or not libvirt_exporter_access_ceph_only | bool
+
+    - name: Warn that Ceph does not work
+      ansible.builtin.debug:
+        msg:
+          - "WARNING: Ceph does not work. Deploying anyway because libvirt_exporter_ceph_required is false. RBD usage is missing until Ceph works."
+          - "{{ libvirt_exporter_access_failures }}"
   always:
     - name: Remove the temporary configuration
       ansible.builtin.file:
