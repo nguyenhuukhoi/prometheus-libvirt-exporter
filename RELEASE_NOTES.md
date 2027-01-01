@@ -12,7 +12,7 @@ with two deployment modes. Choose `--systemd` or `--docker`. Both
 automatically detect Kolla UID/GID and support `--check-only` with
 `--ceph-config`. Docker uses a local image and systemd uses a host binary.
 
-Both Docker images now include a [health check](docs/ceph-rbd.md#docker-health-check)
+Both Docker images now include a [health check](docs/install-docker.md#docker-health-check)
 for the web listener and libvirt. Recreate existing containers with the
 updated image. For manual deployments with TLS or Basic Auth, add
 `--env LIBVIRT_HEALTH_MODE=tcp` before the image name.
@@ -22,16 +22,16 @@ Ceph diagnostics now identify common CLI failures without printing raw
 stderr. For explicit keyrings, `--check-config` looks for the configured
 `[client.ID]` section. Seeing that section does not prove that the Ceph client
 can read the key or open a disk. The check tries `rbd info` on at most one
-eligible disk per cluster. Verify [the full scan](docs/ceph-rbd.md#verify-collection)
+eligible disk per cluster. Verify [the full scan](docs/rbd-metrics.md#verify-collection)
 after startup, including failed and skipped attachments.
 
 Choose the upgrade path that matches the running installation.
 
 | Existing installation | Upgrade path |
 | --- | --- |
-| Static systemd unit running the binary in `/opt/prometheus-libvirt-exporter` | [Check and upgrade the binary](docs/ceph-rbd.md#upgrade-an-existing-systemd-service). The installer keeps the unit arguments. |
+| Static systemd unit running the binary in `/opt/prometheus-libvirt-exporter` | [Check and upgrade the binary](docs/install-systemd.md#upgrade-an-existing-systemd-service). The installer keeps the unit arguments. |
 | Packaged systemd unit running the binary in `/usr/bin` | Use your package manager and check any local overrides. |
-| Docker container | [Check the new image before replacing the container](docs/ceph-rbd.md#b4b-manual-installation). Keep the old container for rollback. |
+| Docker container | [Check the new image before replacing the container](docs/install-docker.md#b4b-manual-installation). Keep the old container for rollback. |
 
 ## Before upgrading
 
@@ -41,10 +41,24 @@ Choose the upgrade path that matches the running installation.
 | Service account | The packaged unit runs as an unprivileged dynamic user. Verify access to the read-only libvirt socket. On Kolla hosts that require stable IDs, follow the [service account instructions](README.md#check-access-and-install-on-a-linux-compute). |
 | Dashboard filters | The paused domain's `stateDesc` now reads `the domain is paused`. Update filters that match the previous description exactly. Unsupported statistics may be absent. |
 | Log ingestion | The default format changes from JSON to logfmt. Set `--log.format=json` for JSON output and check field mappings in your log pipeline. |
-| HTTP timeouts | The header timeout remains 5 seconds. The new server drops the previous 10-second read, 45-second write and 60-second idle limits. Configure a reverse proxy if you rely on those limits. The libvirt socket still has a 30-second deadline after connection. |
+| HTTP timeouts | The header timeout remains 5 seconds. The new server drops the previous 10-second read, 45-second write and 60-second idle limits. Configure a reverse proxy if you rely on those limits. The exporter still closes its libvirt connection after 30 seconds. |
 
 Run `systemctl cat prometheus-libvirt-exporter` to check for older units
 or overrides that take precedence over the packaged unit.
+
+## Fixes
+
+- A VM whose QEMU process stopped answering could block scrapes forever. After
+  40 scrapes the exporter returned HTTP 503 until restarted and each blocked
+  scrape kept a CPU busy. Scrapes now end and the other VMs are still
+  collected. See [collection health](README.md#scrape-health).
+- The Docker examples and `install.sh --docker` mount the `/run/libvirt`
+  directory. A mount of the socket file stopped working when libvirt restarted.
+  Recreate existing containers to apply this.
+- With the single-cluster flags, disks of VMs that left the compute no longer
+  keep their RBD samples until the next scan.
+- A scan stops querying a pool after three `rbd info` timeouts in a row.
+- DEB and RPM upgrades restart a running service.
 
 ## Collection and dashboards
 
@@ -81,7 +95,7 @@ RBD disks attached to active domains. No guest agent is required.
 Install the `rbd` CLI on the compute for systemd, or use a Ceph-enabled
 exporter image for Docker. The first scrape starts a background scan.
 Each exporter keeps the last completed results in memory. Restarting it
-clears that cache. [Refresh timing](docs/ceph-rbd.md#how-refresh-intervals-work)
+clears that cache. [Refresh timing](docs/rbd-metrics.md#how-refresh-intervals-work)
 is independent of how often Prometheus requests metrics.
 
 Usage includes snapshots and excludes replication overhead. It can
@@ -90,7 +104,7 @@ Check refresh timestamps, errors and skipped images separately. Images
 without valid fast-diff are skipped. See the [Ceph RBD guide](docs/ceph-rbd.md)
 for permissions, verification and PromQL.
 
-For [multiple clusters](docs/ceph-rbd.md#multiple-ceph-clusters), use
+For [multiple clusters](docs/rbd-metrics.md#multiple-ceph-clusters), use
 `--ceph.config.file` with a Ceph configuration and credentials per backend.
 The exporter discovers monitors from each configuration at startup with
 `ceph-conf`. A per-cluster `monitors` list overrides discovery.
@@ -128,7 +142,7 @@ rotation, certificates and Prometheus scrape settings.
    credentials changed. Confirm `up == 1` and `libvirt_exporter_scrape_success == 1`.
    With Ceph enabled, verify a disk after the first completed scan.
 4. Compare the results with the saved sample before upgrading other computes.
-   If checks fail, follow [rollback for systemd or Docker](docs/ceph-rbd.md#restore-the-previous-exporter)
+   If checks fail, follow [rollback for systemd or Docker](docs/troubleshooting.md#restore-the-previous-exporter)
    and restore any affected Prometheus and dashboard settings.
 
 ## Builds
@@ -141,4 +155,4 @@ Tentacle (20.x) is also available. Optionally pin `CEPH_VERSION` to a
 published client or package version. With `CEPH_SOURCE=official`, the
 exporter runs on the upstream Ceph image from Quay.io and verifies
 the requested client version (default 20.2.5). The default source remains
-`distro`. See the [build examples](docs/ceph-rbd.md#1-select-and-check-one-image).
+`distro`. See the [build examples](docs/install-docker.md#1-select-and-check-one-image).

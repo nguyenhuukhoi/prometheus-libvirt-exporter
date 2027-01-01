@@ -16,8 +16,8 @@ monitoring system because labels include tenant names and identifiers.
 
 | What do you want to do? | Start here |
 | --- | --- |
-| Monitor VMs and Ceph disks from Docker | [Docker on the compute](docs/ceph-rbd.md#option-b-docker). A registry image is enough for manual setup. |
-| Monitor VMs and Ceph disks from a host service | [Systemd on the compute](docs/ceph-rbd.md#option-a-systemd) |
+| Monitor VMs and Ceph disks from Docker | [Docker on the compute](docs/install-docker.md#option-b-docker). A registry image is enough for manual setup. |
+| Monitor VMs and Ceph disks from a host service | [Systemd on the compute](docs/install-systemd.md#option-a-systemd) |
 | Install without Ceph | [Build a binary](#build-and-run) or [use a Docker image](#check-access-and-install-on-a-linux-compute) |
 | Upgrade a running exporter | [Release notes](RELEASE_NOTES.md) and [save a rollback copy](docs/ceph-rbd.md#before-changing-an-existing-installation) |
 | Add a password or TLS | [Protect the endpoint](docs/web-config.md) |
@@ -67,7 +67,7 @@ to read libvirt. In another terminal on the same compute, open
 scrapers, or bind to the compute's management IP only. In Prometheus,
 use the compute's reachable IP or DNS name, for example
 `compute01.example.org:9000`. Binding to `127.0.0.1:9000` allows only
-local connections. See [remote scrape verification](docs/ceph-rbd.md#prometheus-and-dashboards).
+local connections. See [remote scrape verification](docs/rbd-metrics.md#prometheus-and-dashboards).
 
 For snapshot packages, use GoReleaser v2 with
 `goreleaser release --snapshot --clean` or `task build`. This builds Linux
@@ -81,12 +81,13 @@ for an older unit in /etc that may shadow the unit in /usr/lib.
 **Package or installer?** The packaged systemd unit runs the binary in
 `/usr/bin` with `DynamicUser=yes`. The installer below uses a static
 account and a binary in `/opt`. Update a packaged installation with
-your package manager. If Kolla requires stable IDs for a packaged unit,
-[prepare the host account](docs/ceph-rbd.md#a2a-kolla-with-nova_libvirt)
+your package manager. The package restarts a running service on upgrade and
+leaves a stopped service stopped. If Kolla requires stable IDs for a packaged unit,
+[prepare the host account](docs/install-systemd.md#a2a-kolla-with-nova_libvirt)
 and set `DynamicUser=no` in a systemd override for that account.
 
 The exporter only needs read access to libvirt. Even when the socket is
-writable by everyone, [Polkit can still check access](docs/ceph-rbd.md#missing-libvirt-monitor-action-on-kolla).
+writable by everyone, [Polkit can still check access](docs/troubleshooting.md#missing-libvirt-monitor-action-on-kolla).
 Keep the exporter account out of the Docker group.
 
 ### Check access and install on a Linux compute
@@ -127,7 +128,7 @@ image first and pass `--image REPOSITORY:TAG`. The image must support
 sudo ./install.sh --docker
 ```
 
-Both Docker images include a [health check](docs/ceph-rbd.md#docker-health-check).
+Both Docker images include a [health check](docs/install-docker.md#docker-health-check).
 Run `sudo docker ps` to see the status. Every 30 seconds the container
 checks the web listener and requests the hostname from libvirt. It never
 scrapes VM metrics or runs RBD commands. With `--web-config`, the installer
@@ -147,14 +148,14 @@ For Docker, set `image` to the local tag or digest first. For Ceph, add
 `--ceph-config /etc/libvirt-exporter/clusters.yml` to both the check and
 installation commands. Without `--image`, the script selects
 `prometheus-libvirt-exporter:local-ceph` when that file is specified.
-See [systemd setup](docs/ceph-rbd.md#option-a-systemd) or
-[Docker setup](docs/ceph-rbd.md#option-b-docker) for the required files.
+See [systemd setup](docs/install-systemd.md#option-a-systemd) or
+[Docker setup](docs/install-docker.md#option-b-docker) for the required files.
 
 - Use `--runtime host|docker|podman` to specify where **libvirt** runs.
   For example, `--docker --runtime podman` runs the exporter with Docker
   and queries a Kolla daemon in Podman. Override `--container nova_libvirt`
   or `--socket /run/libvirt/libvirt-sock-ro` for different names.
-- Check [Kolla ID ownership](docs/ceph-rbd.md#2-select-the-service-account) before
+- Check [Kolla ID ownership](docs/install-systemd.md#2-select-the-service-account) before
   installing. Both IDs must be recognized by libvirt. For remapped
   namespaces verify the mapping yourself. Use `--uid N --gid N` together
   for an explicit pair. Docker passes that pair directly. Use `--user NAME`
@@ -164,7 +165,7 @@ See [systemd setup](docs/ceph-rbd.md#option-a-systemd) or
   Docker mounts the dedicated /etc/libvirt-exporter tree read-only when
   either config flag is present. Keep all referenced files there and
   exclude unrelated secrets.
-- Rerun [`--systemd`](docs/ceph-rbd.md#upgrade-an-existing-systemd-service)
+- Rerun [`--systemd`](docs/install-systemd.md#upgrade-an-existing-systemd-service)
   to upgrade the binary under /opt. The script preserves the existing
   unit and its arguments, saves a backup and restores it if startup or
   health checks fail. Omit config flags to inherit the unit's settings.
@@ -204,7 +205,16 @@ individual RPCs as fallback. Missing or unsupported counters are omitted.
 The batch uses CPU time in nanoseconds from domstats. Domain XML is read on every scrape to capture metadata changes.
 Compare `libvirt_domains_number` with the number of state samples to
 identify domains lost during collection. Check RBD health separately.
-The libvirt socket has a 30 second deadline after dialing. See the
+A scrape closes its libvirt connection after 30 seconds at the latest.
+
+If the QEMU process of one VM stops answering, the exporter keeps collecting
+the others. The first scrape waits about 4 seconds for the batch, plus 20 ms
+per VM, and 2 seconds for the affected VM. Later scrapes skip it and check
+it again every minute. `libvirt_exporter_scrape_success` is 0 and the log
+names the VM until libvirt can read all of its statistics. When several VMs
+freeze together, the first scrapes can take longer and omit more data.
+
+See the
 [web server settings](docs/web-config.md#web-server-settings) for HTTP
 timeouts and request limits. Keep the Prometheus scrape timeout below the scrape
 interval. The paused state description no longer assumes a user request.
@@ -225,9 +235,9 @@ Allow at least two scrapes after upgrading before switching rate queries.
 
 ## Optional Ceph RBD collector
 
-Run one exporter per compute. Choose [install on the host](docs/ceph-rbd.md#option-a-systemd),
-[deploy with Docker](docs/ceph-rbd.md#option-b-docker) or
-[upgrade an existing service](docs/ceph-rbd.md#upgrade-an-existing-systemd-service).
+Run one exporter per compute. Choose [install on the host](docs/install-systemd.md#option-a-systemd),
+[deploy with Docker](docs/install-docker.md#option-b-docker) or
+[upgrade an existing service](docs/install-systemd.md#upgrade-an-existing-systemd-service).
 Each path includes its own checks.
 
 Ceph collection is optional. It works alongside the normal VM metrics
@@ -238,8 +248,8 @@ The default scratch image has no Ceph tools.
 
 | Docker build choice | Result |
 | --- | --- |
-| [Distribution packages](docs/ceph-rbd.md#distribution-packages) | Defaults to Squid. Select `reef`, `squid` or `tentacle` with `CEPH_RELEASE`. Only versions in that distribution's package repositories are available. |
-| [Official Ceph](docs/ceph-rbd.md#official-ceph) | Use `--build-arg CEPH_SOURCE=official --build-arg CEPH_VERSION=20.2.5` for the upstream client. |
+| [Distribution packages](docs/install-docker.md#distribution-packages) | Defaults to Squid. Select `reef`, `squid` or `tentacle` with `CEPH_RELEASE`. Only versions in that distribution's package repositories are available. |
+| [Official Ceph](docs/install-docker.md#official-ceph) | Use `--build-arg CEPH_SOURCE=official --build-arg CEPH_VERSION=20.2.5` for the upstream client. |
 
 **Existing single-cluster installations only.** The following example
 runs the binary directly. Replace the paths, client ID and pools before
@@ -264,7 +274,7 @@ list permits all accessible pools.
 and `--ceph.config.file=/etc/libvirt-exporter/clusters.yml` together.
 Remove the individual Ceph settings above when using YAML. The exporter
 reads the monitors from each config with `ceph-conf` unless you supply
-`monitors`. See [how disks are matched](docs/ceph-rbd.md#how-disks-are-matched-to-clusters).
+`monitors`. See [how disks are matched](docs/rbd-metrics.md#how-disks-are-matched-to-clusters).
 Only active domains with RBD sources in `pool/image` form are eligible.
 
 ## Metrics
@@ -275,7 +285,9 @@ for labels set by the exporter.
 - **Host** includes `host`.
 - **VM** includes `host`, `domain`, `instanceName`, `instanceId`, `flavorName`,
   `userName`, `userId`, `projectName` and `projectId`.
-- **Disk** adds `source_file` and `target_device` to VM.
+- **Disk** adds `source_file` and `target_device` to VM. `source_file` is set
+  only for disks backed by a file. It is empty for RBD and other network
+  disks and for block devices. Use `instanceId` with `target_device` instead.
 - **NIC** adds `source_bridge` and `target_device` to VM.
 - **RBD disk** includes `host`, `domain`, `instanceName`, `instanceId`,
   `projectName`, `projectId`, `target_device`, `pool` and `image`.
@@ -329,8 +341,8 @@ for labels set by the exporter.
 | `libvirt_domain_interface_stats_transmit_drops_total` | Counter | NIC | Transmit drops. |
 
 Read the eight `libvirt_domain_rbd_*` gauges directly in PromQL. Counts
-can decrease between scans. See the [Ceph guide](docs/ceph-rbd.md#rbd-metrics)
-for disk allocation, scan freshness and [shared image queries](docs/ceph-rbd.md#used-gib-per-pool-counting-shared-images-once).
+can decrease between scans. See the [Ceph guide](docs/rbd-metrics.md#rbd-metrics)
+for disk allocation, scan freshness and [shared image queries](docs/rbd-metrics.md#used-gib-per-pool-counting-shared-images-once).
 
 ## Example
 
@@ -351,5 +363,5 @@ libvirt_domain_rbd_collector_disks{ceph_cluster="primary",host="compute01.exampl
 ```
 
 The first line confirms that libvirt collection succeeded. The last line
-counts discovered disks. [Verify RBD usage](docs/ceph-rbd.md#verify-collection)
+counts discovered disks. [Verify RBD usage](docs/rbd-metrics.md#verify-collection)
 separately. Without Ceph enabled, the last line is absent.

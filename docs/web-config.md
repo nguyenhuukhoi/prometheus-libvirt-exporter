@@ -30,11 +30,11 @@ with 1,000 VMs still uses one request per scrape. The default limit of
 With valid credentials, `GET /-/healthy` and `GET /-/ready` return 200
 when the web server is available. These checks do not contact libvirt
 or Ceph. Check `libvirt_exporter_scrape_success` and
-[verify RBD collection](ceph-rbd.md#verify-collection) separately.
+[verify RBD collection](rbd-metrics.md#verify-collection) separately.
 
 For manual Docker deployments with authentication or TLS, add
 `--env LIBVIRT_HEALTH_MODE=tcp` before the image name in `docker run -d`.
-The [Docker health check](ceph-rbd.md#docker-health-check) then checks
+The [Docker health check](install-docker.md#docker-health-check) then checks
 the listening port and libvirt without needing a password or certificate.
 `install.sh --docker --web-config FILE` sets this option automatically.
 
