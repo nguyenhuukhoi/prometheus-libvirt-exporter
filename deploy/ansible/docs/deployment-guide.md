@@ -1,4 +1,4 @@
-# libvirt-exporter deployment guide
+# prometheus-libvirt-exporter deployment guide
 
 **English** | [Tiếng Việt](vi/deployment-guide.md)
 
@@ -27,7 +27,7 @@ Replace these values with your own:
 
 ```
  Build machine (Docker)          Ansible machine                   Compute
- build.sh ──► image ──► Harbor   libvirt-exporter.sh ──Ansible──► container libvirt-exporter :9000
+ build.sh ──► image ──► Harbor   libvirt-exporter.sh ──Ansible──► container prometheus_libvirt_exporter_k :9000
                           │      /etc/libvirt-exporter/               ▲
                           │      (ceph.conf + keyring) ── copy ──► /etc/prometheus-libvirt-exporter/
                           └────────── the compute pulls it ───────────┘
@@ -61,7 +61,7 @@ If you reach the internet through a proxy, see [Build behind a proxy](build-imag
 On success the last line is:
 
 ```
-IMAGE=harbor.example.com/monitoring/libvirt-exporter:1.3.0-ceph20.2.6
+IMAGE=harbor.example.com/monitoring/prometheus-libvirt-exporter-k:1.3.0-ceph20.2.6
 ```
 
 The tag reads: exporter `1.3.0`, Ceph client `20.2.6`. You will use the part after the last `:` in step 4.
@@ -173,7 +173,7 @@ Git ignores `inventory.ini` and `vars/site.yml`, so `git pull` does not overwrit
 In item 5 you will often see a few `FAILED - RETRYING ... (29 retries left)` lines. That is the wait for the first Ceph scan, not an error. Look only at the final summary:
 
 ```
-compute01 : ok=34  changed=5  unreachable=0  failed=0
+compute01 : ok=36  changed=5  unreachable=0  failed=0
 ```
 
 | You see | It means |
@@ -202,9 +202,9 @@ See the container and its log on every compute at once:
 
 ```bash
 A="ansible -i inventory.ini compute -b -m command -a"
-$A "docker ps --filter name=libvirt-exporter"
-$A "docker logs --tail 3 libvirt-exporter"
-$A "docker exec libvirt-exporter rbd --version"
+$A "docker ps --filter name=prometheus_libvirt_exporter_k"
+$A "docker logs --tail 3 prometheus_libvirt_exporter_k"
+$A "docker exec prometheus_libvirt_exporter_k rbd --version"
 ```
 
 You should see `(healthy)` and `ceph version 20.2.6`. Ansible prints `CHANGED` for every command of this kind, including read-only ones.
@@ -236,7 +236,7 @@ Run this on a machine with Docker, such as the build machine. Skip it if you onl
 
 ```bash
 docker run --rm -it --entrypoint htpasswd \
-  harbor.example.com/monitoring/libvirt-exporter:1.3.0-ceph20.2.6 \
+  harbor.example.com/monitoring/prometheus-libvirt-exporter-k:1.3.0-ceph20.2.6 \
   -nBC 10 prometheus
 ```
 
@@ -388,7 +388,7 @@ Use the same `vars/site.yml` as for the deployment, so that the role finds the r
 
 ```bash
 A="ansible -i inventory.ini compute -b -m command -a"
-$A "docker image rm harbor.example.com/monitoring/libvirt-exporter:1.3.0-ceph20.2.6"
+$A "docker image rm harbor.example.com/monitoring/prometheus-libvirt-exporter-k:1.3.0-ceph20.2.6"
 $A "docker logout harbor.example.com"
 ```
 
@@ -407,6 +407,7 @@ These two commands run on every compute in the inventory. Add `--limit` here too
 | `401 Unauthorized` when pulling | The registry refuses anonymous pulls. Set `libvirt_exporter_registry_username` and `_password`, see [variables.md](variables.md) |
 | `The host has no polkit action org.libvirt.unix.monitor` | The compute lacks the file that declares libvirt's view permission, which is common when libvirt runs in a container. Set `libvirt_exporter_install_polkit_action: true` in `vars/site.yml` and run again, see [variables.md](variables.md) |
 | `port 9000 is used by pid ...` | Another program holds the port, usually the old exporter. Stop it with `systemctl stop`, even if it is a container managed by systemd (after a plain `docker stop`, systemd starts it again), or change `libvirt_exporter_port` |
+| `port 9000 is used by pid ...` shows an exporter that an older version of this role deployed | That container was named `libvirt-exporter`. Run `docker rm -f libvirt-exporter` on the compute, then deploy. The metrics pause until the new container is up |
 | `read mon_host: ceph-conf for ... exit status 1` | The file in `conf` has no `mon_host`, is empty, has a syntax error, or is really a keyring. Check with `grep mon_host <file>`. The cluster `name` does not have to match anything |
 | It stops at the access test | Wrong user, keyring or pool. The old container and configuration are intact. Fix it and deploy again |
 | You changed a variable but still get the old version | You edited the wrong file. Check `cat vars/site.yml` before deploying |

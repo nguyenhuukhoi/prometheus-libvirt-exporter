@@ -2,6 +2,9 @@
 - name: Validate the configuration directory
   ansible.builtin.import_tasks: validate_dir.yml
 
+- name: Check who owns the container
+  ansible.builtin.import_tasks: owner.yml
+
 - name: Remove the container
   become: true
   community.docker.docker_container:

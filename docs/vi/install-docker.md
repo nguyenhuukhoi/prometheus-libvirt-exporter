@@ -45,7 +45,7 @@ tên registry của bạn. Nên dùng tag có số phiên bản hoặc digest đ
 một image.
 
 ```sh
-image='registry.example.com/monitoring/prometheus-libvirt-exporter:VERSION-ceph'
+image='registry.example.com/monitoring/prometheus-libvirt-exporter-k:VERSION-ceph'
 sudo docker pull "$image"
 ```
 
@@ -87,7 +87,7 @@ Các phiên bản dưới là bản đã thử. Gói có sẵn có thể thay đ
 Ví dụ dùng `--network=host` vì một số host Kolla tắt bridge của Docker.
 
 ```sh
-image="libvirt-exporter:squid"
+image="prometheus-libvirt-exporter:squid"
 sudo docker build --network=host -f docker/Dockerfile --target ceph -t "$image" .
 ```
 
@@ -99,7 +99,7 @@ Dùng khi cần đúng một bản của Ceph. Ceph phải có gói cho bản ph
 ```bash
 version=20.2.6
 curl -s -o /dev/null -w "%{http_code}\n" "https://download.ceph.com/debian-$version/dists/noble/Release"
-image="libvirt-exporter:ceph-$version"
+image="prometheus-libvirt-exporter:ceph-$version"
 sudo docker build --network=host -f docker/Dockerfile --target ceph \
   --build-arg CEPH_VERSION="$version" \
   --build-arg CEPH_REPO="https://download.ceph.com/debian-$version" \
@@ -118,7 +118,7 @@ Export các biến proxy rồi thêm ba tham số dưới vào lệnh build nào
 export http_proxy='http://proxy.example.com:3128'
 export https_proxy='http://proxy.example.com:3128'
 export no_proxy='localhost,127.0.0.1,::1,registry.example.com'
-image="libvirt-exporter:squid"
+image="prometheus-libvirt-exporter:squid"
 sudo --preserve-env=http_proxy,https_proxy,no_proxy \
   docker build --network=host -f docker/Dockerfile --target ceph \
   --build-arg http_proxy --build-arg https_proxy --build-arg no_proxy \

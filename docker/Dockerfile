@@ -61,7 +61,7 @@ RUN set -eu; \
     rbd --version; ceph-conf --version; htpasswd -v 2>&1 | grep -q Usage; openssl version
 COPY --from=build /exporter /usr/bin/prometheus-libvirt-exporter
 ARG REVISION=unknown
-LABEL org.opencontainers.image.title="libvirt-exporter" \
+LABEL org.opencontainers.image.title="prometheus-libvirt-exporter" \
       org.opencontainers.image.description="prometheus-libvirt-exporter with Ceph RBD tools" \
       org.opencontainers.image.source="https://github.com/nguyenhuukhoi/prometheus-libvirt-exporter" \
       org.opencontainers.image.revision="${REVISION}"

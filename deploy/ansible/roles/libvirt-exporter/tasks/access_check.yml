@@ -16,7 +16,7 @@
 
     - name: Run the access check container
       community.docker.docker_container:
-        name: "{{ libvirt_exporter_container_name }}-check"
+        name: "{{ libvirt_exporter_container_name }}_check"
         image: "{{ libvirt_exporter_image_full }}"
         entrypoint: ["{{ libvirt_exporter_binary }}"]
         command: "{{ ['--check-config'] + libvirt_exporter_collect_args }}"

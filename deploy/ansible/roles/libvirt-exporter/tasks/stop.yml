@@ -1,9 +1,6 @@
 ---
-- name: Look up the container
-  become: true
-  community.docker.docker_container_info:
-    name: "{{ libvirt_exporter_container_name }}"
-  register: libvirt_exporter_current
+- name: Check who owns the container
+  ansible.builtin.import_tasks: owner.yml
 
 - name: Stop the container
   become: true

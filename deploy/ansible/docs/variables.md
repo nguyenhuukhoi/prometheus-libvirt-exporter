@@ -6,7 +6,7 @@ Every default is in [defaults/main.yml](../roles/libvirt-exporter/defaults/main.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `libvirt_exporter_registry`, `_namespace`, `_tag` | empty, required | Joined with `_image_name` (`libvirt-exporter`) to form the image name |
+| `libvirt_exporter_registry`, `_namespace`, `_tag` | empty, required | Joined with `_image_name` (`prometheus-libvirt-exporter-k`) to form the image name |
 | `libvirt_exporter_image_full` | built from the variables above | Sets the complete image name directly |
 | `libvirt_exporter_registry_username`, `_password` | empty | Set them when the registry refuses anonymous pulls |
 | `libvirt_exporter_hosts` | `compute` | Host group in the inventory |
@@ -14,7 +14,7 @@ Every default is in [defaults/main.yml](../roles/libvirt-exporter/defaults/main.
 | `libvirt_exporter_interface` | empty = every IP | Listen only on the IPv4 address of this interface, for example `bond0` |
 | `libvirt_exporter_listen_address`, `_port` | from `_interface`, `9000` | Address and port |
 | `libvirt_exporter_user` | `42472:42472` | UID:GID that runs the exporter, see below |
-| `libvirt_exporter_container_name` | `libvirt-exporter` | Container name |
+| `libvirt_exporter_container_name` | `prometheus_libvirt_exporter_k` | Container name. Do not use `prometheus_libvirt_exporter`, which is the name of Kolla's own exporter |
 | `libvirt_exporter_config_dir` | `/etc/prometheus-libvirt-exporter` | Directory on the compute managed by the role. `destroy` deletes it |
 | `libvirt_exporter_memory`, `_cpus` | empty = unlimited | For example `512m`, `1.5` |
 | `libvirt_exporter_log_options` | `max-size: 50m`, `max-file: 5` | Container log limits |

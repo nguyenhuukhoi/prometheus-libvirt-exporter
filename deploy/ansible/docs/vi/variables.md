@@ -6,7 +6,7 @@ Mặc định của mọi biến nằm trong [defaults/main.yml](../../roles/lib
 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
-| `libvirt_exporter_registry`, `_namespace`, `_tag` | rỗng, phải điền | Ghép với `_image_name` (`libvirt-exporter`) thành tên image |
+| `libvirt_exporter_registry`, `_namespace`, `_tag` | rỗng, phải điền | Ghép với `_image_name` (`prometheus-libvirt-exporter-k`) thành tên image |
 | `libvirt_exporter_image_full` | ghép từ các biến trên | Đặt thẳng tên image đầy đủ |
 | `libvirt_exporter_registry_username`, `_password` | rỗng | Điền khi registry không cho tải ẩn danh |
 | `libvirt_exporter_hosts` | `compute` | Nhóm host trong inventory |
@@ -14,7 +14,7 @@ Mặc định của mọi biến nằm trong [defaults/main.yml](../../roles/lib
 | `libvirt_exporter_interface` | rỗng = mọi IP | Chỉ nghe trên IPv4 của card mạng này, ví dụ `bond0` |
 | `libvirt_exporter_listen_address`, `_port` | theo `_interface`, `9000` | Địa chỉ và cổng |
 | `libvirt_exporter_user` | `42472:42472` | UID:GID chạy exporter, xem bên dưới |
-| `libvirt_exporter_container_name` | `libvirt-exporter` | Tên container |
+| `libvirt_exporter_container_name` | `prometheus_libvirt_exporter_k` | Tên container. Đừng đặt `prometheus_libvirt_exporter`, vì đó là tên exporter riêng của Kolla |
 | `libvirt_exporter_config_dir` | `/etc/prometheus-libvirt-exporter` | Thư mục trên compute do role quản lý, `destroy` sẽ xoá |
 | `libvirt_exporter_memory`, `_cpus` | rỗng = không giới hạn | Ví dụ `512m`, `1.5` |
 | `libvirt_exporter_log_options` | `max-size: 50m`, `max-file: 5` | Giới hạn log của container |

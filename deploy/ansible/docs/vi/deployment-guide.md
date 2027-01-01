@@ -1,4 +1,4 @@
-# Hướng dẫn triển khai libvirt-exporter
+# Hướng dẫn triển khai prometheus-libvirt-exporter
 
 [English](../deployment-guide.md) | **Tiếng Việt**
 
@@ -27,7 +27,7 @@ Các giá trị cần thay theo hệ thống của bạn:
 
 ```
  Máy build (Docker)              Máy chạy Ansible                  Compute
- build.sh ──► image ──► Harbor   libvirt-exporter.sh ──Ansible──► container libvirt-exporter :9000
+ build.sh ──► image ──► Harbor   libvirt-exporter.sh ──Ansible──► container prometheus_libvirt_exporter_k :9000
                           │      /etc/libvirt-exporter/               ▲
                           │      (ceph.conf + keyring) ── chép ──► /etc/prometheus-libvirt-exporter/
                           └────────────── compute tự pull ────────────┘
@@ -61,7 +61,7 @@ Nếu ra internet qua proxy thì xem [Build qua proxy](build-image.md#build-qua-
 Kết quả đúng là dòng cuối:
 
 ```
-IMAGE=harbor.example.com/monitoring/libvirt-exporter:1.3.0-ceph20.2.6
+IMAGE=harbor.example.com/monitoring/prometheus-libvirt-exporter-k:1.3.0-ceph20.2.6
 ```
 
 Đọc tag: exporter `1.3.0`, Ceph client `20.2.6`. Phần sau dấu `:` cuối cùng sẽ dùng ở bước 4.
@@ -173,7 +173,7 @@ Git bỏ qua `inventory.ini` và `vars/site.yml`, nên `git pull` không đè l�
 Ở bước 5 thường thấy vài dòng `FAILED - RETRYING ... (29 retries left)`. Đó là đang chờ lần quét Ceph đầu tiên, không phải lỗi. Chỉ cần nhìn bảng cuối:
 
 ```
-compute01 : ok=34  changed=5  unreachable=0  failed=0
+compute01 : ok=36  changed=5  unreachable=0  failed=0
 ```
 
 | Thấy | Nghĩa là |
@@ -202,9 +202,9 @@ Xem container và log trên mọi compute cùng lúc:
 
 ```bash
 A="ansible -i inventory.ini compute -b -m command -a"
-$A "docker ps --filter name=libvirt-exporter"
-$A "docker logs --tail 3 libvirt-exporter"
-$A "docker exec libvirt-exporter rbd --version"
+$A "docker ps --filter name=prometheus_libvirt_exporter_k"
+$A "docker logs --tail 3 prometheus_libvirt_exporter_k"
+$A "docker exec prometheus_libvirt_exporter_k rbd --version"
 ```
 
 Cần thấy `(healthy)` và `ceph version 20.2.6`. Ansible in `CHANGED` cho mọi lệnh kiểu này, kể cả lệnh chỉ đọc.
@@ -236,7 +236,7 @@ Chạy trên máy có Docker, ví dụ máy build. Chỉ dùng HTTPS thì bỏ q
 
 ```bash
 docker run --rm -it --entrypoint htpasswd \
-  harbor.example.com/monitoring/libvirt-exporter:1.3.0-ceph20.2.6 \
+  harbor.example.com/monitoring/prometheus-libvirt-exporter-k:1.3.0-ceph20.2.6 \
   -nBC 10 prometheus
 ```
 
@@ -388,7 +388,7 @@ Dùng đúng `vars/site.yml` lúc deploy để role tìm đúng container và th
 
 ```bash
 A="ansible -i inventory.ini compute -b -m command -a"
-$A "docker image rm harbor.example.com/monitoring/libvirt-exporter:1.3.0-ceph20.2.6"
+$A "docker image rm harbor.example.com/monitoring/prometheus-libvirt-exporter-k:1.3.0-ceph20.2.6"
 $A "docker logout harbor.example.com"
 ```
 
@@ -407,6 +407,7 @@ Hai lệnh này chạy trên mọi compute trong inventory. Chỉ gỡ một com
 | `401 Unauthorized` khi pull | Registry không cho tải ẩn danh. Đặt `libvirt_exporter_registry_username` và `_password`, xem [variables.md](variables.md) |
 | `The host has no polkit action org.libvirt.unix.monitor` | Compute chưa có file khai báo quyền xem của libvirt, hay gặp khi libvirt chạy trong container. Đặt `libvirt_exporter_install_polkit_action: true` trong `vars/site.yml` rồi chạy lại, xem [variables.md](variables.md) |
 | `port 9000 is used by pid ...` | Chương trình khác giữ cổng, thường là exporter cũ. Dừng nó bằng `systemctl stop`, kể cả khi nó là container do systemd quản lý (chỉ `docker stop` thì systemd bật lại), hoặc đổi `libvirt_exporter_port` |
+| `port 9000 is used by pid ...` chỉ vào exporter do bản role cũ cài | Container đó tên `libvirt-exporter`. Chạy `docker rm -f libvirt-exporter` trên compute rồi deploy. Số liệu tạm ngắt tới khi container mới chạy |
 | `read mon_host: ceph-conf for ... exit status 1` | File ở dòng `conf` không có `mon_host`, bị rỗng, sai cú pháp, hoặc ghi nhầm file keyring. Kiểm bằng `grep mon_host <file>`. Tên cụm (`name`) không cần trùng với gì |
 | Dừng ở bước thử quyền | Sai user, keyring hoặc pool. Container và cấu hình cũ vẫn nguyên. Sửa rồi deploy lại |
 | Sửa biến rồi deploy mà vẫn ra bản cũ | Sửa nhầm file. Xem lại `cat vars/site.yml` trước khi deploy |

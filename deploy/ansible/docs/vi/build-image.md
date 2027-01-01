@@ -87,11 +87,11 @@ Lỗi hay gặp khi clone repo hoặc tải image:
 
 | Biến | Mặc định |
 |---|---|
-| `REGISTRY`, `NAMESPACE`, `IMAGE_NAME` | bắt buộc, bắt buộc, `libvirt-exporter` |
+| `REGISTRY`, `NAMESPACE`, `IMAGE_NAME` | bắt buộc, bắt buộc, `prometheus-libvirt-exporter-k` |
 | `BASE_IMAGE` | `ubuntu:24.04`, lấy từ Docker Hub. Dùng được image Ubuntu hoặc Debian khác, ví dụ bản sao trên Harbor: `harbor.example.com/library/ubuntu:24.04` |
 | `GO_IMAGE` | `golang:1.27-bookworm`, chỉ dùng để biên dịch |
 | `CEPH_VERSION` | rỗng = bản mặc định trong repo của `BASE_IMAGE`; `20.2.6` = đúng bản đó, không có trong repo Ubuntu thì tự lấy từ `download.ceph.com` |
 | `CEPH_REPO` | rỗng = `https://download.ceph.com/debian-<bản>`; điền khi dùng mirror nội bộ (phải kèm `CEPH_VERSION`) |
 | `TAG` | tự sinh `<bản>-ceph<bản Ceph>`, ví dụ `1.3.0-ceph20.2.6`. Commit nằm trong label `org.opencontainers.image.revision` của image |
 
-Image lấy đúng source đang có trong bản clone, nên muốn build bản exporter nào thì `git checkout` nhánh hoặc tag đó trước. Chỉ cần số liệu libvirt, không cần Ceph, thì build image nhỏ không có Ceph: `docker build -f docker/Dockerfile -t libvirt-exporter:local .` ở thư mục gốc của repo.
+Image lấy đúng source đang có trong bản clone, nên muốn build bản exporter nào thì `git checkout` nhánh hoặc tag đó trước. Chỉ cần số liệu libvirt, không cần Ceph, thì build image nhỏ không có Ceph: `docker build -f docker/Dockerfile -t prometheus-libvirt-exporter:local .` ở thư mục gốc của repo.

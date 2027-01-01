@@ -1,0 +1,19 @@
+---
+# Only a container that carries our label may be replaced, stopped or removed.
+# OpenStack Kolla, for example, runs its own prometheus_libvirt_exporter.
+- name: Look up the container
+  become: true
+  community.docker.docker_container_info:
+    name: "{{ libvirt_exporter_container_name }}"
+  register: libvirt_exporter_current
+
+- name: Require a container created by this role
+  ansible.builtin.assert:
+    quiet: true
+    that: >-
+      not libvirt_exporter_current.exists
+      or 'libvirt-exporter.config-checksum' in (libvirt_exporter_current.container.Config.Labels | default({}, true))
+    fail_msg: >-
+      The container {{ libvirt_exporter_container_name }} was not created by this role
+      and was left alone. Set libvirt_exporter_container_name to another name, or
+      remove that container first.

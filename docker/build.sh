@@ -6,7 +6,7 @@ set -euo pipefail
 
 REGISTRY=${REGISTRY:?set REGISTRY, for example REGISTRY=harbor.example.com}
 NAMESPACE=${NAMESPACE:?set NAMESPACE, the project on the registry, for example NAMESPACE=monitoring}
-IMAGE_NAME=${IMAGE_NAME:-libvirt-exporter}
+IMAGE_NAME=${IMAGE_NAME:-prometheus-libvirt-exporter-k}
 BASE_IMAGE=${BASE_IMAGE:-ubuntu:24.04}
 GO_IMAGE=${GO_IMAGE:-golang:1.27-bookworm}
 CEPH_VERSION=${CEPH_VERSION:-}                 # e.g. 20.2.6, empty = the one BASE_IMAGE offers

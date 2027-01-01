@@ -46,7 +46,7 @@ first with `sudo docker login registry.example.com` using your registry
 hostname. Use a versioned tag or a pinned digest for repeatable deployments.
 
 ```sh
-image='registry.example.com/monitoring/prometheus-libvirt-exporter:VERSION-ceph'
+image='registry.example.com/monitoring/prometheus-libvirt-exporter-k:VERSION-ceph'
 sudo docker pull "$image"
 ```
 
@@ -92,7 +92,7 @@ The examples use `--network=host` because some Kolla hosts disable the
 Docker bridge.
 
 ```sh
-image="libvirt-exporter:squid"
+image="prometheus-libvirt-exporter:squid"
 sudo docker build --network=host -f docker/Dockerfile --target ceph -t "$image" .
 ```
 
@@ -104,7 +104,7 @@ base image's release, here `noble`. The first command prints `200` when it does.
 ```bash
 version=20.2.6
 curl -s -o /dev/null -w "%{http_code}\n" "https://download.ceph.com/debian-$version/dists/noble/Release"
-image="libvirt-exporter:ceph-$version"
+image="prometheus-libvirt-exporter:ceph-$version"
 sudo docker build --network=host -f docker/Dockerfile --target ceph \
   --build-arg CEPH_VERSION="$version" \
   --build-arg CEPH_REPO="https://download.ceph.com/debian-$version" \
@@ -123,7 +123,7 @@ Each `--build-arg` without a value reads the matching variable from your shell.
 export http_proxy='http://proxy.example.com:3128'
 export https_proxy='http://proxy.example.com:3128'
 export no_proxy='localhost,127.0.0.1,::1,registry.example.com'
-image="libvirt-exporter:squid"
+image="prometheus-libvirt-exporter:squid"
 sudo --preserve-env=http_proxy,https_proxy,no_proxy \
   docker build --network=host -f docker/Dockerfile --target ceph \
   --build-arg http_proxy --build-arg https_proxy --build-arg no_proxy \

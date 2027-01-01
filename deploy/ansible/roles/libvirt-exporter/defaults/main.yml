@@ -5,7 +5,7 @@
 # registry/namespace/name:tag, exactly the IMAGE= line printed by build.sh.
 libvirt_exporter_registry: ""
 libvirt_exporter_namespace: ""
-libvirt_exporter_image_name: "libvirt-exporter"
+libvirt_exporter_image_name: "prometheus-libvirt-exporter-k"
 libvirt_exporter_tag: ""
 libvirt_exporter_image_full: "{{ [libvirt_exporter_registry, libvirt_exporter_namespace, libvirt_exporter_image_name] | select | join('/') }}:{{ libvirt_exporter_tag }}"
 # Only for a registry that refuses anonymous pulls. Docker keeps the login in
@@ -16,7 +16,9 @@ libvirt_exporter_registry_password: ""
 ####################
 # Container
 ####################
-libvirt_exporter_container_name: "libvirt-exporter"
+# The suffix keeps it apart from prometheus_libvirt_exporter, which OpenStack
+# Kolla uses for its own exporter.
+libvirt_exporter_container_name: "prometheus_libvirt_exporter_k"
 libvirt_exporter_binary: "/usr/bin/prometheus-libvirt-exporter"
 # Numeric UID:GID that libvirt allows to monitor domains. 42472 is the
 # prometheus user of a containerized libvirt built by OpenStack Kolla.

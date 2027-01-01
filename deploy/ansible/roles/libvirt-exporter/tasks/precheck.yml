@@ -6,6 +6,9 @@
   become: true
   community.docker.docker_host_info:
 
+- name: Check who owns the container
+  ansible.builtin.import_tasks: owner.yml
+
 - name: Check the port
   ansible.builtin.import_tasks: port.yml
 

@@ -87,11 +87,11 @@ Common errors when cloning the repository or downloading images:
 
 | Variable | Default |
 |---|---|
-| `REGISTRY`, `NAMESPACE`, `IMAGE_NAME` | required, required, `libvirt-exporter` |
+| `REGISTRY`, `NAMESPACE`, `IMAGE_NAME` | required, required, `prometheus-libvirt-exporter-k` |
 | `BASE_IMAGE` | `ubuntu:24.04` from Docker Hub. Another Ubuntu or Debian image also works, for example a copy on Harbor: `harbor.example.com/library/ubuntu:24.04` |
 | `GO_IMAGE` | `golang:1.27-bookworm`, used only for compiling |
 | `CEPH_VERSION` | empty = the default version in the repository of `BASE_IMAGE`; `20.2.6` = exactly that version, taken from `download.ceph.com` when the Ubuntu repository does not have it |
 | `CEPH_REPO` | empty = `https://download.ceph.com/debian-<version>`; set it for an internal mirror (requires `CEPH_VERSION`) |
 | `TAG` | generated as `<version>-ceph<Ceph version>`, for example `1.3.0-ceph20.2.6`. The commit is in the image label `org.opencontainers.image.revision` |
 
-The image contains the source currently checked out in the clone. To build another exporter version, `git checkout` its branch or tag first. If you only need libvirt metrics, build the small image without Ceph: `docker build -f docker/Dockerfile -t libvirt-exporter:local .` in the repository root.
+The image contains the source currently checked out in the clone. To build another exporter version, `git checkout` its branch or tag first. If you only need libvirt metrics, build the small image without Ceph: `docker build -f docker/Dockerfile -t prometheus-libvirt-exporter:local .` in the repository root.
