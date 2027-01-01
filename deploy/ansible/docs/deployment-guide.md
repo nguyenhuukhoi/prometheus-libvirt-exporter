@@ -364,7 +364,35 @@ Do this together with section 4, otherwise Prometheus loses the metrics. Write t
 | Replace the keyring | Overwrite the file from step 3 → `deploy` |
 | Go back to the previous version | Set `libvirt_exporter_tag` to the old tag → `deploy` |
 | Try one compute first | Add `--limit <host name>` |
-| Remove everything | `./libvirt-exporter.sh destroy -i inventory.ini -e @vars/site.yml` |
+| Remove everything | See [Uninstall](#uninstall) |
+
+## Uninstall
+
+Remove the computes from Prometheus first. Otherwise `up` drops to 0 and may trigger alerts. Then run on the Ansible machine:
+
+```bash
+./libvirt-exporter.sh destroy -i inventory.ini -e @vars/site.yml
+```
+
+Use the same `vars/site.yml` as for the deployment, so that the role finds the right container and directory. To remove one compute only, add `--limit <host name>`.
+
+`destroy` deletes the container and `/etc/prometheus-libvirt-exporter` on the compute, including the keyring, `web.yml` and certificates in it. It does not touch VMs, libvirt or Ceph data. The items below stay. Remove them if you no longer need them:
+
+| What stays | How to remove it |
+|---|---|
+| Image on the compute | `docker image rm`, see below |
+| Registry login in `/root/.docker/config.json`, if you set `libvirt_exporter_registry_username` | `docker logout`, see below. Skip it if other containers pull from the same registry |
+| `/usr/share/polkit-1/actions/org.libvirt.unix.monitor.policy`, if the role installed it | Usually leave it. Other libvirt monitoring tools may need it, and it may belong to a libvirt package |
+| `/etc/libvirt-exporter` on the Ansible machine | Delete it by hand. It holds the source keyring |
+| The `client.libvirt-exporter` key in Ceph | `ceph auth rm client.libvirt-exporter` on the Ceph admin machine, once no compute uses it |
+
+```bash
+A="ansible -i inventory.ini compute -b -m command -a"
+$A "docker image rm harbor.example.com/monitoring/libvirt-exporter:1.3.0-ceph20.2.6"
+$A "docker logout harbor.example.com"
+```
+
+These two commands run on every compute in the inventory. Add `--limit` here too if you removed only one.
 
 ## Common errors
 

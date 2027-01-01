@@ -44,7 +44,7 @@ Số liệu nằm ở `http://<IP compute>:9000/metrics`.
 | `deploy` | Thử quyền với cấu hình mới, ghi cấu hình, tạo hoặc thay container, kiểm số liệu. Chạy lại bao nhiêu lần cũng được |
 | `check` | Kiểm exporter đang chạy |
 | `stop` | Dừng container |
-| `destroy` | Xoá container và thư mục cấu hình trên compute |
+| `destroy` | Xoá container và thư mục cấu hình trên compute. Xem [những gì còn lại](docs/vi/deployment-guide.md#gỡ-cài-đặt) |
 
 Thử một compute trước thì thêm `--limit <host>`.
 

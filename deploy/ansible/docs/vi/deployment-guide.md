@@ -364,7 +364,35 @@ Làm cùng lúc với bước 4, không thì Prometheus sẽ mất số liệu. 
 | Thay keyring | Chép đè file ở bước 3 → `deploy` |
 | Quay lại bản trước | Đặt `libvirt_exporter_tag` về tag cũ → `deploy` |
 | Thử một compute trước | Thêm `--limit <tên host>` |
-| Gỡ hẳn | `./libvirt-exporter.sh destroy -i inventory.ini -e @vars/site.yml` |
+| Gỡ hẳn | Xem [Gỡ cài đặt](#gỡ-cài-đặt) |
+
+## Gỡ cài đặt
+
+Bỏ các compute khỏi Prometheus trước, không thì `up` về 0 và có thể sinh cảnh báo. Sau đó chạy trên máy chạy Ansible:
+
+```bash
+./libvirt-exporter.sh destroy -i inventory.ini -e @vars/site.yml
+```
+
+Dùng đúng `vars/site.yml` lúc deploy để role tìm đúng container và thư mục. Chỉ gỡ một compute thì thêm `--limit <tên host>`.
+
+`destroy` xoá container và `/etc/prometheus-libvirt-exporter` trên compute, gồm cả keyring, `web.yml` và chứng chỉ trong đó. Nó không đụng tới VM, libvirt hay dữ liệu Ceph. Những thứ dưới đây còn lại, không cần nữa thì tự xoá:
+
+| Còn lại | Cách xoá |
+|---|---|
+| Image trên compute | `docker image rm`, xem bên dưới |
+| Thông tin đăng nhập registry trong `/root/.docker/config.json`, nếu có đặt `libvirt_exporter_registry_username` | `docker logout`, xem bên dưới. Container khác cũng kéo image từ registry đó thì bỏ qua |
+| `/usr/share/polkit-1/actions/org.libvirt.unix.monitor.policy`, nếu do role cài | Thường nên để lại. Công cụ theo dõi libvirt khác có thể cần, và file này có thể thuộc một gói libvirt |
+| `/etc/libvirt-exporter` trên máy chạy Ansible | Xoá tay. Trong đó có keyring gốc |
+| Key `client.libvirt-exporter` trong Ceph | `ceph auth rm client.libvirt-exporter` trên máy quản trị Ceph, khi không còn compute nào dùng |
+
+```bash
+A="ansible -i inventory.ini compute -b -m command -a"
+$A "docker image rm harbor.example.com/monitoring/libvirt-exporter:1.3.0-ceph20.2.6"
+$A "docker logout harbor.example.com"
+```
+
+Hai lệnh này chạy trên mọi compute trong inventory. Chỉ gỡ một compute thì ở đây cũng thêm `--limit`.
 
 ## Lỗi dễ gặp
 

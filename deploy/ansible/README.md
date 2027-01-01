@@ -44,7 +44,7 @@ The metrics are at `http://<compute IP>:9000/metrics`.
 | `deploy` | Tests access with the new configuration, writes it, creates or replaces the container and checks the metrics. Safe to run again at any time |
 | `check` | Checks the running exporter |
 | `stop` | Stops the container |
-| `destroy` | Removes the container and the configuration directory on the computes |
+| `destroy` | Removes the container and the configuration directory on the computes. See [what stays](docs/deployment-guide.md#uninstall) |
 
 To try one compute first, add `--limit <host>`.
 
