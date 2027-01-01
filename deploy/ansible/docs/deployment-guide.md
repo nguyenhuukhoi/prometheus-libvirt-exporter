@@ -361,6 +361,7 @@ Do this together with section 4, otherwise Prometheus loses the metrics. Write t
 | Move to a new exporter or Ceph version | Step 1 → change `libvirt_exporter_tag` → step 5 |
 | Update the playbook | On a branch: `git pull`. On a tag: `git fetch --tags`, then `git checkout <new tag>`. Then `precheck` → `deploy` |
 | Change the port, pools or Ceph user | Edit `vars/site.yml` → `precheck` → `deploy` |
+| Change how often Ceph is scanned (default `10m`) | Set `libvirt_exporter_ceph_refresh_interval: "5m"` in `vars/site.yml` → `deploy`. For one cluster only, set `refresh_interval` in its entry. See [how it works](../../../docs/rbd-metrics.md#how-refresh-intervals-work) |
 | Replace the keyring | Overwrite the file from step 3 → `deploy` |
 | Go back to the previous version | Set `libvirt_exporter_tag` to the old tag → `deploy` |
 | Try one compute first | Add `--limit <host name>` |

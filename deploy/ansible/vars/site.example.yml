@@ -23,6 +23,8 @@ libvirt_exporter_install_polkit_action: true
 
 # Ceph, one entry per cluster
 libvirt_exporter_enable_ceph: true
+# Minimum time between two scans of the RBD disks, default 10m
+# libvirt_exporter_ceph_refresh_interval: "10m"
 libvirt_exporter_ceph_clusters:
   - name: "primary"
     conf: "/etc/libvirt-exporter/primary.conf"
@@ -34,4 +36,4 @@ libvirt_exporter_ceph_clusters:
 #    user: "libvirt-exporter"
 #    keyring: "/etc/libvirt-exporter/secondary.client.libvirt-exporter.keyring"
 #    pools: ["volumes"]
-#    refresh_interval: "30m"
+#    refresh_interval: "30m"    # this cluster only, default 10m

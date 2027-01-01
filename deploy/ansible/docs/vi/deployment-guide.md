@@ -361,6 +361,7 @@ Làm cùng lúc với bước 4, không thì Prometheus sẽ mất số liệu. 
 | Lên bản exporter hoặc Ceph mới | Bước 1 → sửa `libvirt_exporter_tag` → bước 5 |
 | Cập nhật playbook | Đang ở nhánh: `git pull`. Đang ở tag: `git fetch --tags` rồi `git checkout <tag mới>`. Sau đó `precheck` → `deploy` |
 | Đổi cổng, pool, user Ceph | Sửa `vars/site.yml` → `precheck` → `deploy` |
+| Đổi chu kỳ quét Ceph (mặc định `10m`) | Đặt `libvirt_exporter_ceph_refresh_interval: "5m"` trong `vars/site.yml` → `deploy`. Chỉ đổi một cụm thì đặt `refresh_interval` ở mục của cụm đó. Xem [cách hoạt động](../../../../docs/vi/rbd-metrics.md#chu-kỳ-quét-hoạt-động-thế-nào) |
 | Thay keyring | Chép đè file ở bước 3 → `deploy` |
 | Quay lại bản trước | Đặt `libvirt_exporter_tag` về tag cũ → `deploy` |
 | Thử một compute trước | Thêm `--limit <tên host>` |
