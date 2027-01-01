@@ -20,7 +20,7 @@ monitoring system because labels include tenant names and identifiers.
 | --- | --- |
 | Monitor VMs and Ceph disks from Docker | [Docker on the compute](docs/install-docker.md#option-b-docker). A registry image is enough for manual setup. |
 | Monitor VMs and Ceph disks from a host service | [Systemd on the compute](docs/install-systemd.md#option-a-systemd) |
-| Deploy the container to many computes | [Ansible role](deploy/ansible/README.md) (in Vietnamese) |
+| Deploy the container to many computes | [Ansible role](deploy/ansible/README.md) |
 | Install without Ceph | [Build a binary](#build-and-run) or [use a Docker image](#check-access-and-install-on-a-linux-compute) |
 | Upgrade a running exporter | [Release notes](RELEASE_NOTES.md) and [save a rollback copy](docs/ceph-rbd.md#before-changing-an-existing-installation) |
 | Add a password or TLS | [Protect the endpoint](docs/web-config.md) |
@@ -73,9 +73,8 @@ use the compute's reachable IP or DNS name, for example
 local connections. See [remote scrape verification](docs/rbd-metrics.md#prometheus-and-dashboards).
 
 For snapshot packages, use GoReleaser v2 with
-`goreleaser release --snapshot --clean` or `task build`. This builds Linux
-amd64 and arm64 archives, DEB, RPM and APK packages. Run `task docker`
-to build both images separately. The executable and packaged systemd
+`goreleaser release --snapshot --clean`. This builds Linux
+amd64 and arm64 archives, DEB, RPM and APK packages. The executable and packaged systemd
 service now default to port 9000. If upgrading a package that listened
 on 9180, preserve the old port with an ExecStart override or migrate the
 Prometheus target first. Check `systemctl cat prometheus-libvirt-exporter`
@@ -121,10 +120,16 @@ service user can run it even if the checkout is under /root.
 sudo ./install.sh --systemd
 ```
 
-**Docker** requires a local image. Use `task docker` to build the default
-tags `prometheus-libvirt-exporter:local` and `:local-ceph`, or pull an
-image first and pass `--image REPOSITORY:TAG`. The image must support
-`--check-config`. No host exporter binary is needed.
+**Docker** requires a local image. Build it as shown below, or pull an image first and
+pass `--image REPOSITORY:TAG`. The image must support `--check-config`. No host
+exporter binary is needed. Behind a proxy, see the [Docker guide](docs/install-docker.md#with-a-proxy).
+
+```bash
+# Without Ceph
+sudo docker build --network=host -f docker/Dockerfile -t prometheus-libvirt-exporter:local .
+# With the Ceph tools
+sudo docker build --network=host -f docker/Dockerfile --target ceph -t prometheus-libvirt-exporter:local-ceph .
+```
 
 ```sh
 # Start one container with host networking and the read-only socket.

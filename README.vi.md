@@ -20,7 +20,7 @@ khách hàng, nên chỉ mở cổng này cho hệ thống giám sát.
 | --- | --- |
 | Theo dõi VM và đĩa Ceph, chạy bằng Docker | [Docker trên compute](docs/vi/install-docker.md#cách-b-docker). Cài thủ công thì chỉ cần image trên registry. |
 | Theo dõi VM và đĩa Ceph, chạy thành service của host | [Systemd trên compute](docs/vi/install-systemd.md#cách-a-systemd) |
-| Triển khai container lên nhiều compute | [Role Ansible](deploy/ansible/README.md) |
+| Triển khai container lên nhiều compute | [Role Ansible](deploy/ansible/README.vi.md) |
 | Cài không kèm Ceph | [Build binary](#build-và-chạy) hoặc [dùng image Docker](#kiểm-tra-quyền-và-cài-trên-compute-linux) |
 | Nâng cấp exporter đang chạy | [Ghi chú phát hành](RELEASE_NOTES.vi.md) và [lưu bản để quay lại](docs/vi/ceph-rbd.md#trước-khi-sửa-một-bản-đang-chạy) |
 | Thêm mật khẩu hoặc TLS | [Bảo vệ endpoint](docs/vi/web-config.md) |
@@ -72,9 +72,8 @@ DNS truy cập được của compute, ví dụ `compute01.example.org:9000`. Ng
 `127.0.0.1:9000` thì chỉ máy đó truy cập được. Xem
 [cách kiểm tra từ xa](docs/vi/rbd-metrics.md#prometheus-và-dashboard).
 
-Muốn tạo gói cài, dùng GoReleaser v2 với `goreleaser release --snapshot --clean`
-hoặc `task build`. Kết quả gồm file nén, gói DEB, RPM và APK cho Linux amd64 và
-arm64. `task docker` build riêng hai image. Binary và service systemd trong gói
+Muốn tạo gói cài, dùng GoReleaser v2 với `goreleaser release --snapshot --clean`. Kết quả gồm file nén, gói DEB, RPM và APK cho Linux amd64 và
+arm64. Binary và service systemd trong gói
 giờ mặc định cổng 9000. Nếu đang nâng cấp gói cũ nghe cổng 9180, hãy giữ cổng cũ
 bằng override của ExecStart, hoặc đổi target trong Prometheus trước. Chạy
 `systemctl cat prometheus-libvirt-exporter` để xem có unit cũ trong /etc đang đè
@@ -119,10 +118,16 @@ dùng số khác vẫn chạy được.
 sudo ./install.sh --systemd
 ```
 
-**Docker** cần image có sẵn trên máy. Dùng `task docker` để build hai tag mặc
-định `prometheus-libvirt-exporter:local` và `:local-ceph`, hoặc pull image trước
-rồi truyền `--image REPOSITORY:TAG`. Image phải hỗ trợ `--check-config`. Host
-không cần có binary của exporter.
+**Docker** cần image có sẵn trên máy. Build bằng lệnh dưới, hoặc pull image trước rồi truyền
+`--image REPOSITORY:TAG`. Image phải hỗ trợ `--check-config`. Host không cần có binary
+của exporter. Build qua proxy thì xem [hướng dẫn Docker](docs/vi/install-docker.md#build-qua-proxy).
+
+```bash
+# Without Ceph
+sudo docker build --network=host -f docker/Dockerfile -t prometheus-libvirt-exporter:local .
+# With the Ceph tools
+sudo docker build --network=host -f docker/Dockerfile --target ceph -t prometheus-libvirt-exporter:local-ceph .
+```
 
 ```sh
 # Start one container with host networking and the read-only socket.
