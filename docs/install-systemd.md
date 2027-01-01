@@ -128,7 +128,8 @@ getent group libvirt-exporter || echo "Host group name libvirt-exporter is avail
 | The account has different IDs, for example `901:902` while Kolla reports `42472:42472` | Skip account creation. Follow [Fix an existing Kolla account](troubleshooting.md#fix-an-existing-kolla-account). |
 | Only the group name exists, or another identity owns either ID | Resolve the conflict before creating the account. Do not reassign IDs or change an unrelated group. |
 
-Run these commands **only for the first row**.
+Run these commands **only for the first row**. `useradd` warns that the UID is
+greater than `SYS_UID_MAX`. This is expected with the Kolla IDs.
 
 ```sh
 sudo groupadd --system --gid "${monitor_gid:?read the Kolla IDs first}" libvirt-exporter &&
@@ -300,6 +301,7 @@ sudo ./install.sh --systemd --check-only --ceph-config /etc/libvirt-exporter/clu
 **If the check fails**, fix the reported error and repeat the check before continuing.
 
 - `Action org.libvirt.unix.monitor is not registered` — [check the Kolla host policy](troubleshooting.md#missing-libvirt-monitor-action-on-kolla).
+- `access denied by policy` — [check the account the policy allows](troubleshooting.md#common-problems).
 - `UID` or `GID ... will not be changed` — [check the existing account](troubleshooting.md#fix-an-existing-kolla-account).
 - `exit status 13` — [check the keyring and pool permissions](troubleshooting.md#rbd-query-failed-with-info-exit-status-13).
 
@@ -325,7 +327,8 @@ sudo systemctl cat prometheus-libvirt-exporter
 sudo systemctl edit prometheus-libvirt-exporter
 ```
 
-In the editor, reset `ExecStart` and copy the current full command
+In the editor, write above the line `### Edits below this comment will be discarded`.
+systemd drops everything below it. Reset `ExecStart` and copy the current full command
 after the second `ExecStart=`. Preserve existing web, socket and other
 options. Append the two Ceph flags shown in this example. Remove legacy
 single-cluster flags if switching to YAML.
@@ -344,6 +347,7 @@ sudo ./install.sh --systemd --check-only --ceph-config /etc/libvirt-exporter/clu
 **If the check fails**, fix the reported error and repeat the check before continuing.
 
 - `Action org.libvirt.unix.monitor is not registered` — [check the Kolla host policy](troubleshooting.md#missing-libvirt-monitor-action-on-kolla).
+- `access denied by policy` — [check the account the policy allows](troubleshooting.md#common-problems).
 - `UID` or `GID ... will not be changed` — [check the existing account](troubleshooting.md#fix-an-existing-kolla-account).
 - `exit status 13` — [check the keyring and pool permissions](troubleshooting.md#rbd-query-failed-with-info-exit-status-13).
 
@@ -375,6 +379,7 @@ sudo -u libvirt-exporter /opt/prometheus-libvirt-exporter/prometheus-libvirt-exp
 **If the check fails**, fix the reported error and repeat the check before continuing.
 
 - `Action org.libvirt.unix.monitor is not registered` — [check the Kolla host policy](troubleshooting.md#missing-libvirt-monitor-action-on-kolla).
+- `access denied by policy` — [check the account the policy allows](troubleshooting.md#common-problems).
 - `exit status 13` — [check the keyring and pool permissions](troubleshooting.md#rbd-query-failed-with-info-exit-status-13).
 
 Create `/etc/systemd/system/prometheus-libvirt-exporter.service` with these settings.
@@ -491,6 +496,7 @@ sudo ./install.sh --systemd --check-only
 **If the check fails**, fix the reported error and repeat the check before continuing.
 
 - `Action org.libvirt.unix.monitor is not registered` — [check the Kolla host policy](troubleshooting.md#missing-libvirt-monitor-action-on-kolla).
+- `access denied by policy` — [check the account the policy allows](troubleshooting.md#common-problems).
 - `exit status 13` — [check the keyring and pool permissions](troubleshooting.md#rbd-query-failed-with-info-exit-status-13).
 
 If the check reports `Existing libvirt-exporter UID 901 will not be changed`

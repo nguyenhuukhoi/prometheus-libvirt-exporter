@@ -126,7 +126,8 @@ getent group libvirt-exporter || echo "Host group name libvirt-exporter is avail
 | Tài khoản có số khác, ví dụ `901:902` trong khi Kolla là `42472:42472` | Không tạo. Làm theo [Sửa tài khoản Kolla đang có](troubleshooting.md#sửa-tài-khoản-kolla-đang-có). |
 | Chỉ có tên nhóm, hoặc một trong hai số thuộc về tài khoản khác | Giải quyết xung đột trước khi tạo. Đừng đổi số hay sửa nhóm không liên quan. |
 
-Chỉ chạy các lệnh này **khi gặp dòng đầu tiên**.
+Chỉ chạy các lệnh này **khi gặp dòng đầu tiên**. `useradd` sẽ cảnh báo UID lớn hơn
+`SYS_UID_MAX`. Với UID của Kolla thì đây là bình thường.
 
 ```sh
 sudo groupadd --system --gid "${monitor_gid:?read the Kolla IDs first}" libvirt-exporter &&
@@ -293,6 +294,7 @@ sudo ./install.sh --systemd --check-only --ceph-config /etc/libvirt-exporter/clu
 **Kiểm tra thất bại** thì sửa lỗi được báo và chạy lại trước khi làm tiếp.
 
 - `Action org.libvirt.unix.monitor is not registered` — [kiểm tra policy trên host Kolla](troubleshooting.md#thiếu-action-monitor-của-libvirt-trên-kolla).
+- `access denied by policy` — [kiểm tra user được policy cho phép](troubleshooting.md#lỗi-thường-gặp).
 - `UID` hoặc `GID ... will not be changed` — [kiểm tra tài khoản đang có](troubleshooting.md#sửa-tài-khoản-kolla-đang-có).
 - `exit status 13` — [kiểm tra keyring và quyền trên pool](troubleshooting.md#truy-vấn-rbd-hỏng-với-info-exit-status-13).
 
@@ -318,7 +320,8 @@ sudo systemctl cat prometheus-libvirt-exporter
 sudo systemctl edit prometheus-libvirt-exporter
 ```
 
-Trong trình soạn thảo, đặt `ExecStart=` rỗng rồi chép nguyên lệnh hiện tại vào sau
+Trong trình soạn thảo, viết phía trên dòng `### Edits below this comment will be discarded`,
+vì systemd bỏ mọi thứ bên dưới dòng đó. Đặt `ExecStart=` rỗng rồi chép nguyên lệnh hiện tại vào sau
 `ExecStart=` thứ hai. Giữ các tuỳ chọn web, socket và tuỳ chọn khác. Thêm hai cờ
 Ceph như ví dụ vào cuối. Chuyển sang YAML thì bỏ các cờ một cụm kiểu cũ.
 
@@ -336,6 +339,7 @@ sudo ./install.sh --systemd --check-only --ceph-config /etc/libvirt-exporter/clu
 **Kiểm tra thất bại** thì sửa lỗi được báo và chạy lại trước khi làm tiếp.
 
 - `Action org.libvirt.unix.monitor is not registered` — [kiểm tra policy trên host Kolla](troubleshooting.md#thiếu-action-monitor-của-libvirt-trên-kolla).
+- `access denied by policy` — [kiểm tra user được policy cho phép](troubleshooting.md#lỗi-thường-gặp).
 - `UID` hoặc `GID ... will not be changed` — [kiểm tra tài khoản đang có](troubleshooting.md#sửa-tài-khoản-kolla-đang-có).
 - `exit status 13` — [kiểm tra keyring và quyền trên pool](troubleshooting.md#truy-vấn-rbd-hỏng-với-info-exit-status-13).
 
@@ -367,6 +371,7 @@ sudo -u libvirt-exporter /opt/prometheus-libvirt-exporter/prometheus-libvirt-exp
 **Kiểm tra thất bại** thì sửa lỗi được báo và chạy lại trước khi làm tiếp.
 
 - `Action org.libvirt.unix.monitor is not registered` — [kiểm tra policy trên host Kolla](troubleshooting.md#thiếu-action-monitor-của-libvirt-trên-kolla).
+- `access denied by policy` — [kiểm tra user được policy cho phép](troubleshooting.md#lỗi-thường-gặp).
 - `exit status 13` — [kiểm tra keyring và quyền trên pool](troubleshooting.md#truy-vấn-rbd-hỏng-với-info-exit-status-13).
 
 Tạo `/etc/systemd/system/prometheus-libvirt-exporter.service` với nội dung sau.
@@ -481,6 +486,7 @@ sudo ./install.sh --systemd --check-only
 **Kiểm tra thất bại** thì sửa lỗi được báo và chạy lại trước khi làm tiếp.
 
 - `Action org.libvirt.unix.monitor is not registered` — [kiểm tra policy trên host Kolla](troubleshooting.md#thiếu-action-monitor-của-libvirt-trên-kolla).
+- `access denied by policy` — [kiểm tra user được policy cho phép](troubleshooting.md#lỗi-thường-gặp).
 - `exit status 13` — [kiểm tra keyring và quyền trên pool](troubleshooting.md#truy-vấn-rbd-hỏng-với-info-exit-status-13).
 
 Nếu báo `Existing libvirt-exporter UID 901 will not be changed` hoặc GID không khớp,

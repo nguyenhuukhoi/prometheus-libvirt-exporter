@@ -43,8 +43,8 @@ Prometheus truy cập. Các tuỳ chọn cũ viết một dấu gạch và
 
 ## Phía exporter
 
-**1. Tạo mã băm mật khẩu.** Trên một máy quản trị tin cậy, chạy `htpasswd` và
-nhập mật khẩu hai lần. Lưu mật khẩu gốc vào nơi giữ bí mật của bạn để Prometheus
+**1. Tạo mã băm mật khẩu.** Trên một máy quản trị tin cậy, chạy `htpasswd`
+(gói `apache2-utils` trên Ubuntu, image có Ceph cũng có sẵn) và nhập mật khẩu hai lần. Lưu mật khẩu gốc vào nơi giữ bí mật của bạn để Prometheus
 dùng. Mật khẩu dài tối đa 72 byte. Chỉ chép phần sau `prometheus:` vào `web.yml`.
 Tên user HTTP này không liên quan tới user Linux hay client Ceph.
 

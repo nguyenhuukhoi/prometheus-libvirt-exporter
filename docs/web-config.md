@@ -49,7 +49,8 @@ to trusted scrapers. Existing single-dash options and explicit
 ## Exporter side
 
 **1. Generate the password hash.** On a trusted administration machine,
-run Apache `htpasswd` and enter the password twice. Save the original
+run Apache `htpasswd` (package `apache2-utils` on Ubuntu, also included in the
+Ceph image) and enter the password twice. Save the original
 password in your secret manager for Prometheus. Use up to 72 bytes.
 Copy only the part after `prometheus:` into `web.yml`. This HTTP username
 is independent of Linux users and Ceph client IDs.

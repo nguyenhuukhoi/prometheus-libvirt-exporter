@@ -392,6 +392,7 @@ sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
 **Kiểm tra thất bại** thì sửa lỗi được báo và chạy lại trước khi làm tiếp.
 
 - `Action org.libvirt.unix.monitor is not registered` — [kiểm tra policy trên host Kolla](troubleshooting.md#thiếu-action-monitor-của-libvirt-trên-kolla).
+- `access denied by policy` — [kiểm tra user được policy cho phép](troubleshooting.md#lỗi-thường-gặp).
 - `rbd info: exit status 5` — [chạy thử truy vấn trong image](troubleshooting.md#kiểm-tra-docker-báo-rbd-info-exit-status-5).
 - `exit status 13` — [kiểm tra keyring và quyền trên pool](troubleshooting.md#truy-vấn-rbd-hỏng-với-info-exit-status-13).
 
@@ -401,6 +402,9 @@ sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
 sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
   --ceph-config /etc/libvirt-exporter/clusters.yml
 ```
+
+Docker có thể in `IPv4 forwarding is disabled`. Exporter dùng mạng của host nên bỏ qua
+được.
 
 Script cần `ss` và `curl` trên host. Sau khi kiểm tra đạt, nó đặt chính sách khởi động
 lại là `unless-stopped`. Không truyền tên image thì dùng
@@ -441,6 +445,7 @@ sudo docker run --rm --network host --read-only \
 **Kiểm tra thất bại** thì sửa lỗi được báo và chạy lại trước khi làm tiếp.
 
 - `Action org.libvirt.unix.monitor is not registered` — [kiểm tra policy trên host Kolla](troubleshooting.md#thiếu-action-monitor-của-libvirt-trên-kolla).
+- `access denied by policy` — [kiểm tra user được policy cho phép](troubleshooting.md#lỗi-thường-gặp).
 - `rbd info: exit status 5` — [chạy thử truy vấn trong image](troubleshooting.md#kiểm-tra-docker-báo-rbd-info-exit-status-5).
 - `exit status 13` — [kiểm tra keyring và quyền trên pool](troubleshooting.md#truy-vấn-rbd-hỏng-với-info-exit-status-13).
 

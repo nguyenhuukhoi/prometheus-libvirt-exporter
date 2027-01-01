@@ -8,8 +8,8 @@ Usage: ./libvirt-exporter.sh ACTION -i INVENTORY [ansible-playbook options]
 
   precheck   validate variables, Ceph files, Docker, polkit and the port
   pull       pull the image on every compute
-  config     write the configuration without touching the container
-  deploy     write the configuration, test access, (re)create the container, verify
+  config     write the configuration, without testing it or touching the container
+  deploy     test the new configuration, write it, (re)create the container, verify
   check      verify the running exporter
   stop       stop the container
   destroy    remove the container and its generated configuration

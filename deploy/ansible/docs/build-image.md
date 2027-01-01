@@ -1,29 +1,31 @@
-# Build image
+# Build the image
 
-Chạy trên máy có Docker và đã đăng nhập registry. Biến phải đứng trước `./build.sh`.
+**English** | [Tiếng Việt](vi/build-image.md)
 
-## Ví dụ
+Run these commands on a machine that has Docker and is logged in to the registry. Variables must come before `./build.sh`.
+
+## Examples
 
 ```bash
 cd docker
 
-# 1. Ceph client có sẵn trong Ubuntu 24.04 (19.2.3)
+# 1. Ceph client shipped with Ubuntu 24.04 (19.2.3)
 REGISTRY=harbor.example.com NAMESPACE=monitoring PUSH=yes ./build.sh
 
-# 2. Ceph client bản chỉ định
+# 2. A specific Ceph client version
 REGISTRY=harbor.example.com NAMESPACE=monitoring CEPH_VERSION=20.2.6 PUSH=yes ./build.sh
 
-# 3. Tự đặt tag
+# 3. Your own tag
 REGISTRY=harbor.example.com NAMESPACE=monitoring CEPH_VERSION=20.2.6 TAG=1.3.0-ceph20.2.6-r2 PUSH=yes ./build.sh
 ```
 
-- `REGISTRY` là địa chỉ Harbor, `NAMESPACE` là project trên Harbor. Cả hai đều bắt buộc, và project phải có sẵn.
-- `CEPH_VERSION` phải có gói cho hệ điều hành của image nền (Ubuntu 24.04 `noble`), không có thì build dừng và báo lỗi. Key Ceph dạng `Ag…` (aes256k) cần client từ 20.2.4.
-- Không ghi `TAG` thì build tự đặt `<bản exporter>-ceph<bản Ceph>`, ví dụ 2 ra `1.3.0-ceph20.2.6`. Build lại sẽ ghi đè image cũ cùng tag trên registry; muốn giữ bản cũ thì đặt `TAG` riêng như ví dụ 3.
+- `REGISTRY` is the Harbor address and `NAMESPACE` is the Harbor project. Both are required, and the project must already exist.
+- `CEPH_VERSION` must have packages for the operating system of the base image (Ubuntu 24.04 `noble`). Otherwise the build stops with an error. Ceph keys that start with `Ag…` (aes256k) need client 20.2.4 or later.
+- Without `TAG`, the build uses `<exporter version>-ceph<Ceph version>`. Example 2 gives `1.3.0-ceph20.2.6`. Building again overwrites the image with the same tag in the registry. To keep the old one, set your own `TAG` as in example 3.
 
-## Chọn phiên bản từ repo chính thức của Ceph
+## Choose a version from the official Ceph repository
 
-Xem các bản chọn được, tức là bản có gói cho Ubuntu 24.04 `noble`:
+List the versions you can choose, meaning those with packages for Ubuntu 24.04 `noble`:
 
 ```bash
 for v in $(curl -s https://download.ceph.com/ | grep -oE 'debian-(19|20|21)\.[0-9]+\.[0-9]+' | sort -Vu); do
@@ -31,21 +33,21 @@ for v in $(curl -s https://download.ceph.com/ | grep -oE 'debian-(19|20|21)\.[0-
 done
 ```
 
-Ngày 2027-01-01 có: 20.1.0, 20.1.1, 20.2.1, 20.2.2, 20.2.4, 20.2.5, 20.2.6, 21.1.0, 21.1.1, 21.1.2, 21.2.0, 21.2.1, 21.2.2. Số giữa là `2` mới là bản ổn định, `1` là bản thử (RC).
+Available on 2027-01-01: 20.1.0, 20.1.1, 20.2.1, 20.2.2, 20.2.4, 20.2.5, 20.2.6, 21.1.0, 21.1.1, 21.1.2, 21.2.0, 21.2.1, 21.2.2. A middle number of `2` means a stable release, `1` means a release candidate (RC).
 
-Chọn một bản rồi điền vào `CEPH`:
+Pick one and set it in `CEPH`:
 
 ```bash
-CEPH=20.2.6    # hoặc 21.2.2, ...
+CEPH=20.2.6    # or 21.2.2, ...
 
 REGISTRY=harbor.example.com NAMESPACE=monitoring CEPH_VERSION=$CEPH CEPH_REPO=https://download.ceph.com/debian-$CEPH TAG=1.3.0-ceph$CEPH PUSH=yes ./build.sh
 ```
 
-Log build phải có dòng `Adding Ceph repository https://download.ceph.com/debian-20.2.6 (noble)`.
+The build log must contain `Adding Ceph repository https://download.ceph.com/debian-20.2.6 (noble)`.
 
-Bỏ `CEPH_REPO` thì build tìm trong repo Ubuntu trước, không có mới sang `download.ceph.com`. Ví dụ 19.2.3 có trong repo Ubuntu nên sẽ lấy bản Ubuntu đóng gói.
+Without `CEPH_REPO`, the build looks in the Ubuntu repository first and only then in `download.ceph.com`. For example, 19.2.3 is in the Ubuntu repository, so you get the Ubuntu package.
 
-## Build qua proxy
+## Build behind a proxy
 
 ```bash
 export http_proxy=http://proxy.example.com:3128
@@ -55,11 +57,11 @@ export no_proxy=localhost,127.0.0.1,::1,.example.com
 REGISTRY=harbor.example.com NAMESPACE=monitoring CEPH_VERSION=20.2.6 PUSH=yes ./build.sh
 ```
 
-- Viết tên biến bằng chữ thường. `build.sh` không truyền `HTTPS_PROXY` viết hoa vào bước cài gói Ceph.
-- Trong `no_proxy`, cả một tên miền thì ghi `.example.com`. Ghi `*.example.com` thì `git` và `curl` bỏ qua, vẫn đi qua proxy.
-- Chạy bằng sudo thì dùng `sudo -E ./build.sh` để giữ các biến này.
+- Use lowercase variable names. `build.sh` does not pass an uppercase `HTTPS_PROXY` to the step that installs the Ceph packages.
+- To cover a whole domain in `no_proxy`, write `.example.com`. `git` and `curl` ignore `*.example.com` and still go through the proxy.
+- With sudo, use `sudo -E ./build.sh` to keep these variables.
 
-Các biến trên dùng cho `git clone` và bước cài gói Ceph. Kéo image nền và push lên registry là việc của dịch vụ Docker, phải đặt proxy riêng trong `/etc/systemd/system/docker.service.d/http-proxy.conf`:
+These variables apply to `git clone` and to installing the Ceph packages. The Docker service itself pulls the base images and pushes to the registry, so it needs its own proxy settings in `/etc/systemd/system/docker.service.d/http-proxy.conf`:
 
 ```ini
 [Service]
@@ -68,28 +70,28 @@ Environment="HTTPS_PROXY=http://proxy.example.com:3128"
 Environment="NO_PROXY=localhost,127.0.0.1,::1,harbor.example.com"
 ```
 
-Nạp lại bằng lệnh dưới. Lệnh này khởi động lại Docker, container đang chạy trên máy build có thể bị dừng:
+Load the settings with the command below. It restarts Docker, which may stop containers running on the build machine:
 
 ```bash
 sudo systemctl daemon-reload && sudo systemctl restart docker
 ```
 
-Lỗi hay gặp khi clone repo hoặc tải image:
+Common errors when cloning the repository or downloading images:
 
-| Thông báo | Cách xử lý |
+| Message | What to do |
 |---|---|
-| `Failed to connect to <proxy>` | Máy build không nối được tới proxy. Kiểm địa chỉ, cổng và firewall |
-| `curl 92 HTTP/2 stream ... was not closed cleanly`, `early EOF` | Kết nối bị ngắt giữa chừng. Chạy lại; vẫn lỗi thì `git config --global http.version HTTP/1.1` rồi chạy lại |
+| `Failed to connect to <proxy>` | The build machine cannot reach the proxy. Check the address, port and firewall |
+| `curl 92 HTTP/2 stream ... was not closed cleanly`, `early EOF` | The connection was cut. Try again. If it still fails, run `git config --global http.version HTTP/1.1` and retry |
 
-## Biến môi trường
+## Environment variables
 
-| Biến | Mặc định |
+| Variable | Default |
 |---|---|
-| `REGISTRY`, `NAMESPACE`, `IMAGE_NAME` | bắt buộc, bắt buộc, `libvirt-exporter` |
-| `BASE_IMAGE` | `ubuntu:24.04`, lấy từ Docker Hub. Dùng được image Ubuntu hoặc Debian khác, ví dụ bản sao trên Harbor: `harbor.example.com/library/ubuntu:24.04` |
-| `GO_IMAGE` | `golang:1.27-bookworm`, chỉ dùng để biên dịch |
-| `CEPH_VERSION` | rỗng = bản mặc định trong repo của `BASE_IMAGE`; `20.2.6` = đúng bản đó, không có trong repo Ubuntu thì tự lấy từ `download.ceph.com` |
-| `CEPH_REPO` | rỗng = `https://download.ceph.com/debian-<bản>`; điền khi dùng mirror nội bộ (phải kèm `CEPH_VERSION`) |
-| `TAG` | tự sinh `<bản>-ceph<bản Ceph>`, ví dụ `1.3.0-ceph20.2.6`. Commit nằm trong label `org.opencontainers.image.revision` của image |
+| `REGISTRY`, `NAMESPACE`, `IMAGE_NAME` | required, required, `libvirt-exporter` |
+| `BASE_IMAGE` | `ubuntu:24.04` from Docker Hub. Another Ubuntu or Debian image also works, for example a copy on Harbor: `harbor.example.com/library/ubuntu:24.04` |
+| `GO_IMAGE` | `golang:1.27-bookworm`, used only for compiling |
+| `CEPH_VERSION` | empty = the default version in the repository of `BASE_IMAGE`; `20.2.6` = exactly that version, taken from `download.ceph.com` when the Ubuntu repository does not have it |
+| `CEPH_REPO` | empty = `https://download.ceph.com/debian-<version>`; set it for an internal mirror (requires `CEPH_VERSION`) |
+| `TAG` | generated as `<version>-ceph<Ceph version>`, for example `1.3.0-ceph20.2.6`. The commit is in the image label `org.opencontainers.image.revision` |
 
-Image lấy đúng source đang có trong bản clone, nên muốn build bản exporter nào thì `git checkout` nhánh hoặc tag đó trước. Chỉ cần số liệu libvirt, không cần Ceph, thì build image nhỏ không có Ceph: `docker build -f docker/Dockerfile -t libvirt-exporter:local .` ở thư mục gốc của repo.
+The image contains the source currently checked out in the clone. To build another exporter version, `git checkout` its branch or tag first. If you only need libvirt metrics, build the small image without Ceph: `docker build -f docker/Dockerfile -t libvirt-exporter:local .` in the repository root.

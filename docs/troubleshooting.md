@@ -10,6 +10,10 @@
 
 - **Unknown UID or GID**. Compare both values with `docker exec nova_libvirt id prometheus`.
   A valid UID alone can still produce `Failed to find group record for gid`.
+- **`access denied by policy`**. The host knows the monitor action but a Polkit rule
+  refuses this account. Look for the allowed user name with
+  `sudo grep -r org.libvirt.unix.monitor /etc/polkit-1/rules.d`. The host must have
+  that user with the UID of the exporter, also when the exporter runs in Docker.
 - **Libvirt access denied**. Check socket access and the service identity against
   the libvirt authorization policy. If a container mounts the
   socket file itself, every libvirt restart breaks it with `connection refused`.

@@ -10,6 +10,9 @@
 
 - **Unknown UID or GID**. So cả hai số với `docker exec nova_libvirt id prometheus`. UID đúng
   mà GID sai vẫn báo `Failed to find group record for gid`.
+- **`access denied by policy`**. Host đã có action monitor nhưng luật Polkit không cho user này.
+  Xem luật cho phép user nào bằng `sudo grep -r org.libvirt.unix.monitor /etc/polkit-1/rules.d`.
+  Host phải có user đó với đúng UID của exporter, kể cả khi exporter chạy Docker.
 - **Libvirt từ chối quyền**. Kiểm quyền vào socket và so user của service với policy của
   libvirt. Nếu container mount đúng file socket thì mỗi lần libvirt khởi động lại sẽ lỗi
   `connection refused`. [Tạo lại container](install-docker.md#b4b-cài-thủ-công) và mount

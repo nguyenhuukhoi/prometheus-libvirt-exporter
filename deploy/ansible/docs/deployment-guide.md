@@ -1,70 +1,72 @@
-# Hướng dẫn triển khai libvirt-exporter
+# libvirt-exporter deployment guide
 
-Từng bước từ lúc clone repo, build image đến khi có số liệu, kèm giải thích. Đã có sẵn image và key Ceph thì dùng mục "Chạy nhanh" trong [README](../README.md). Danh sách biến nằm trong [variables.md](variables.md).
+**English** | [Tiếng Việt](vi/deployment-guide.md)
 
-| Thành phần | Phiên bản |
+Every step from cloning the repository and building the image to seeing metrics, with explanations. If you already have the image and the Ceph key, use "Quick start" in the [README](../README.md#quick-start). The variables are listed in [variables.md](variables.md).
+
+| Component | Version |
 |---|---|
 | Exporter | 1.3.0 |
-| Ceph client trong image | 20.2.6 |
-| Image nền | `ubuntu:24.04` |
-| Ansible | xem [yêu cầu](../README.md#yêu-cầu) |
+| Ceph client in the image | 20.2.6 |
+| Base image | `ubuntu:24.04` |
+| Ansible | see [requirements](../README.md#requirements) |
 
-Chưa kiểm thử: nhiều cụm Ceph, Podman, key Ceph dạng aes256k, libvirt cài thẳng trên host.
+Not tested yet: multiple Ceph clusters, Podman, aes256k Ceph keys, libvirt installed directly on the host.
 
-Các giá trị cần thay theo hệ thống của bạn:
+Replace these values with your own:
 
-| Trong tài liệu | Thay bằng |
+| In this guide | Replace with |
 |---|---|
-| `<nhánh-hoặc-tag>` | Phiên bản playbook muốn lấy, ví dụ `feat/modernize-exporter` |
-| `harbor.example.com` | Địa chỉ registry |
-| `monitoring` | Project trên registry, phải tạo sẵn |
-| `192.0.2.11` | IP của một compute |
-| `volumes`, `vms` | Pool Ceph chứa đĩa VM |
+| `<branch-or-tag>` | The playbook version you want, for example `master` |
+| `harbor.example.com` | Registry address |
+| `monitoring` | Project in the registry. It must already exist |
+| `192.0.2.11` | IP of a compute |
+| `volumes`, `vms` | Ceph pools that hold VM disks |
 
-## Bức tranh chung
+## Overview
 
 ```
- Máy build (Docker)              Máy chạy Ansible                  Compute
+ Build machine (Docker)          Ansible machine                   Compute
  build.sh ──► image ──► Harbor   libvirt-exporter.sh ──Ansible──► container libvirt-exporter :9000
                           │      /etc/libvirt-exporter/               ▲
-                          │      (ceph.conf + keyring) ── chép ──► /etc/prometheus-libvirt-exporter/
-                          └────────────── compute tự pull ────────────┘
+                          │      (ceph.conf + keyring) ── copy ──► /etc/prometheus-libvirt-exporter/
+                          └────────── the compute pulls it ───────────┘
 ```
 
-Exporter hỏi hai nơi: **libvirt** (CPU, RAM, mạng, đĩa của từng VM) và **Ceph** (mỗi volume thật sự chiếm bao nhiêu). Ví dụ một VM được cấp đĩa 1 GiB (`provisioned_bytes` = 1073741824) nhưng mới dùng 108 MiB (`used_bytes` = 113246208). Libvirt không biết con số 108 MiB này, nên exporter cần thêm `ceph.conf` và keyring.
+The exporter asks two places: **libvirt** (CPU, memory, network and disk of each VM) and **Ceph** (how much space each volume really takes). For example, a VM has a 1 GiB disk (`provisioned_bytes` = 1073741824) but has used only 108 MiB of it (`used_bytes` = 113246208). Libvirt does not know the 108 MiB figure, so the exporter also needs `ceph.conf` and a keyring.
 
-## Bước 1. Build image và đẩy lên Harbor (máy build)
+## Step 1. Build the image and push it to Harbor (build machine)
 
-Cần Docker và internet. Project trên registry phải có sẵn.
+You need Docker and internet access. The registry project must already exist.
 
 ```bash
-git clone -b <nhánh-hoặc-tag> https://github.com/nguyenhuukhoi/prometheus-libvirt-exporter.git
+git clone -b <branch-or-tag> https://github.com/nguyenhuukhoi/prometheus-libvirt-exporter.git
 cd prometheus-libvirt-exporter/docker
 
 docker login harbor.example.com
 REGISTRY=harbor.example.com NAMESPACE=monitoring CEPH_VERSION=20.2.6 PUSH=yes ./build.sh
 ```
 
-| Phần | Ý nghĩa |
+| Part | Meaning |
 |---|---|
-| `REGISTRY`, `NAMESPACE` | Registry và project nhận image. Bắt buộc phải có |
-| `CEPH_VERSION=20.2.6` | Chọn bản Ceph client. Bỏ đi thì lấy bản có sẵn trong Ubuntu 24.04 (19.2.3) |
-| `PUSH=yes` | Build xong đẩy luôn. Bỏ đi thì image chỉ nằm trên máy build |
-| `./build.sh` | Biên dịch exporter từ bản clone này, cài `ceph-common`, kiểm tra image rồi đặt tag |
+| `REGISTRY`, `NAMESPACE` | Registry and project that receive the image. Required |
+| `CEPH_VERSION=20.2.6` | Selects the Ceph client version. Without it you get the version in Ubuntu 24.04 (19.2.3) |
+| `PUSH=yes` | Pushes after building. Without it the image stays on the build machine |
+| `./build.sh` | Compiles the exporter from this clone, installs `ceph-common`, checks the image and tags it |
 
-**Biến phải đứng trước `./build.sh`.** Viết `./build.sh PUSH=yes` thì biến bị bỏ qua mà không báo lỗi.
+**Variables must come before `./build.sh`.** In `./build.sh PUSH=yes` the variable is ignored without an error.
 
-Nếu ra internet qua proxy thì xem [Build qua proxy](build-image.md#build-qua-proxy).
+If you reach the internet through a proxy, see [Build behind a proxy](build-image.md#build-behind-a-proxy).
 
-Kết quả đúng là dòng cuối:
+On success the last line is:
 
 ```
 IMAGE=harbor.example.com/monitoring/libvirt-exporter:1.3.0-ceph20.2.6
 ```
 
-Đọc tag: exporter `1.3.0`, Ceph client `20.2.6`. Phần sau dấu `:` cuối cùng sẽ dùng ở bước 4.
+The tag reads: exporter `1.3.0`, Ceph client `20.2.6`. You will use the part after the last `:` in step 4.
 
-## Bước 2. Tạo key Ceph chỉ đọc (máy quản trị Ceph, làm một lần)
+## Step 2. Create a read-only Ceph key (Ceph admin machine, once)
 
 ```bash
 umask 077
@@ -74,11 +76,11 @@ ceph auth get-or-create client.libvirt-exporter \
   -o primary.client.libvirt-exporter.keyring
 ```
 
-Exporter chỉ cần đọc, nên không dùng chung key của Cinder hay Nova vì các key đó có quyền ghi vào volume. `umask 077` để file key chỉ chủ của nó đọc được.
+The exporter only reads, so do not share the Cinder or Nova key with it: those keys can write to volumes. `umask 077` makes the key file readable only by its owner.
 
-## Bước 3. Đặt ceph.conf và keyring (máy chạy Ansible, làm một lần)
+## Step 3. Place ceph.conf and the keyring (Ansible machine, once)
 
-Chép `ceph.conf` và file keyring ở bước 2 sang máy chạy Ansible, rồi:
+Copy `ceph.conf` and the keyring from step 2 to the Ansible machine, then:
 
 ```bash
 sudo install -d -o "$USER" -m 0750 /etc/libvirt-exporter
@@ -87,63 +89,63 @@ install -m 0600 primary.client.libvirt-exporter.keyring /etc/libvirt-exporter/
 ls -l /etc/libvirt-exporter
 ```
 
-| Phần | Ý nghĩa |
+| Part | Meaning |
 |---|---|
-| `install -d -o "$USER" -m 0750` | Tạo thư mục cho tài khoản chạy Ansible, người khác không vào được |
-| `install -m 0600` | Chép file và đặt quyền trong một lệnh, chỉ tài khoản đó đọc được. Keyring là mật khẩu vào Ceph |
-| `primary` | Tên cụm Ceph do mình đặt, khớp với `name: "primary"` ở bước 4 |
+| `install -d -o "$USER" -m 0750` | Creates the directory for the account that runs Ansible. Others cannot enter it |
+| `install -m 0600` | Copies the file and sets its mode in one command, readable only by that account. The keyring is the password to Ceph |
+| `primary` | A cluster name of your choice, matching `name: "primary"` in step 4 |
 
-Khi deploy, role chép hai file sang `/etc/prometheus-libvirt-exporter/ceph/` trên từng compute. Chỗ đó do role quản lý, đừng sửa tay vì lần deploy sau sẽ ghi đè.
+During deployment the role copies both files to `/etc/prometheus-libvirt-exporter/ceph/` on each compute. The role manages that directory. Do not edit it by hand, because the next deployment overwrites it.
 
-## Bước 4. Cài collection và khai báo biến (máy chạy Ansible)
+## Step 4. Install the collection and set the variables (Ansible machine)
 
 ```bash
-git clone -b <nhánh-hoặc-tag> https://github.com/nguyenhuukhoi/prometheus-libvirt-exporter.git
+git clone -b <branch-or-tag> https://github.com/nguyenhuukhoi/prometheus-libvirt-exporter.git
 cd prometheus-libvirt-exporter/deploy/ansible
 ```
 
-Cài collection `community.docker`, phần Ansible dùng để điều khiển Docker. Chỉ làm một lần, chỉ trên máy chạy Ansible:
+Install the `community.docker` collection, which Ansible uses to control Docker. Do this once, only on the Ansible machine:
 
 ```bash
 ansible-galaxy collection install -r requirements.yml
-ansible-galaxy collection list community.docker    # cần từ 3.6.0
+ansible-galaxy collection list community.docker    # must be 3.6.0 or later
 ```
 
-Cài Ansible bằng `pip install ansible` (gói đầy đủ) thì đã có sẵn collection này. Cài bằng `ansible-core` thì phải chạy lệnh trên.
+If you installed Ansible with `pip install ansible` (the full package), the collection is already included. With `ansible-core` you must run the command above.
 
-Tạo file inventory và file biến từ file mẫu:
+Create the inventory and variable files from the samples:
 
 ```bash
 cp inventory.example.ini inventory.ini
 cp vars/site.example.yml vars/site.yml
 ```
 
-Sửa `inventory.ini`: tên và IP các compute, `ansible_user` là tài khoản SSH có quyền root hoặc sudo.
+Edit `inventory.ini`: the name and IP of each compute. `ansible_user` is the SSH account, either root or an account with sudo.
 
-Sửa `vars/site.yml`:
+Edit `vars/site.yml`:
 
 ```yaml
 libvirt_exporter_registry: "harbor.example.com"
 libvirt_exporter_namespace: "monitoring"
-libvirt_exporter_tag: "1.3.0-ceph20.2.6"     # tag vừa build ở bước 1
+libvirt_exporter_tag: "1.3.0-ceph20.2.6"     # the tag built in step 1
 
-libvirt_exporter_hosts: "compute"            # nhóm máy trong inventory
+libvirt_exporter_hosts: "compute"            # host group in the inventory
 libvirt_exporter_port: 9000
-libvirt_exporter_interface: ""               # ví dụ "bond0": chỉ nghe trên IP của card này
-libvirt_exporter_install_polkit_action: true # cài quyền chỉ xem của libvirt nếu compute chưa có
+libvirt_exporter_interface: ""               # for example "bond0": listen only on the IP of this interface
+libvirt_exporter_install_polkit_action: true # install libvirt's view-only permission if the compute lacks it
 
 libvirt_exporter_enable_ceph: true
 libvirt_exporter_ceph_clusters:
   - name: "primary"
     conf: "/etc/libvirt-exporter/primary.conf"
-    user: "libvirt-exporter"                 # tên key, không có chữ "client."
+    user: "libvirt-exporter"                 # key name, without "client."
     keyring: "/etc/libvirt-exporter/primary.client.libvirt-exporter.keyring"
-    pools: ["volumes", "vms"]                # pool chứa đĩa VM
+    pools: ["volumes", "vms"]                # pools that hold VM disks
 ```
 
-Git bỏ qua `inventory.ini` và `vars/site.yml`, nên `git pull` không đè lên và bạn không lỡ commit nó. Build bản mới thì thường chỉ phải sửa dòng `libvirt_exporter_tag`.
+Git ignores `inventory.ini` and `vars/site.yml`, so `git pull` does not overwrite them and you cannot commit them by accident. After building a new version you usually only change `libvirt_exporter_tag`.
 
-## Bước 5. Deploy (máy chạy Ansible)
+## Step 5. Deploy (Ansible machine)
 
 ```bash
 ./libvirt-exporter.sh precheck -i inventory.ini -e @vars/site.yml
@@ -151,36 +153,36 @@ Git bỏ qua `inventory.ini` và `vars/site.yml`, nên `git pull` không đè l�
 ./libvirt-exporter.sh deploy   -i inventory.ini -e @vars/site.yml
 ```
 
-| Phần | Ý nghĩa |
+| Part | Meaning |
 |---|---|
-| `-i inventory.ini` | Inventory, tức danh sách máy |
-| `-e @vars/site.yml` | Nạp biến từ file. Dấu `@` nghĩa là "đọc file này" |
+| `-i inventory.ini` | The inventory, meaning the list of machines |
+| `-e @vars/site.yml` | Loads variables from a file. The `@` means "read this file" |
 
-**`precheck`** chỉ kiểm tra: biến đúng chưa, có file Ceph chưa, cổng có ai giữ không, có quyền đọc libvirt không. Kết quả đúng là `changed=0 failed=0`.
+**`precheck`** only checks: whether the variables are valid, the Ceph files exist, the port is free and libvirt can be read. On success it shows `changed=0 failed=0`.
 
-**`pull`** tải image về compute trước, để lúc deploy container chỉ dừng rất ngắn.
+**`pull`** downloads the image to the computes in advance, so the container is down only briefly during deployment.
 
-**`deploy`** làm lần lượt:
+**`deploy`** does the following in order:
 
-1. Kiểm tra lại biến, cổng và quyền.
-2. Ghi cấu hình, chép `ceph.conf` và keyring sang compute.
-3. Chạy một container tạm để thử vào libvirt và Ceph. **Hỏng ở đây thì dừng, container đang chạy không bị đụng tới.**
-4. Tạo mới hoặc thay container.
-5. Gọi thử cổng của exporter, chờ đến khi có đủ số liệu libvirt và Ceph.
+1. Checks the variables, port and permissions again.
+2. Writes the new configuration to a temporary directory on the compute and runs a temporary container to test access to libvirt and Ceph. **If this fails it stops, and the running container and its configuration are not touched.**
+3. After the test passes, writes the real configuration, including `ceph.conf` and the keyring.
+4. Creates or replaces the container.
+5. Calls the exporter port and waits until both libvirt and Ceph metrics are available.
 
-Ở bước 5 thường thấy vài dòng `FAILED - RETRYING ... (30 retries left)`. Đó là đang chờ lần quét Ceph đầu tiên, không phải lỗi. Chỉ cần nhìn bảng cuối:
+In item 5 you will often see a few `FAILED - RETRYING ... (29 retries left)` lines. That is the wait for the first Ceph scan, not an error. Look only at the final summary:
 
 ```
-compute01 : ok=27  changed=3  unreachable=0  failed=0
+compute01 : ok=34  changed=5  unreachable=0  failed=0
 ```
 
-| Thấy | Nghĩa là |
+| You see | It means |
 |---|---|
-| `failed=0`, `unreachable=0` | Thành công |
-| `changed=3` | Có thay đổi, ví dụ đổi image |
-| `changed=0` | Không có gì mới, container giữ nguyên |
+| `failed=0`, `unreachable=0` | Success |
+| `changed` above 0 | Something changed. A first installation usually shows 5 |
+| `changed=0` | Nothing new, the container was left alone |
 
-## Bước 6. Kiểm tra (máy chạy Ansible)
+## Step 6. Verify (Ansible machine)
 
 ```bash
 ./libvirt-exporter.sh check -i inventory.ini -e @vars/site.yml
@@ -188,15 +190,15 @@ compute01 : ok=27  changed=3  unreachable=0  failed=0
 curl -s --noproxy "*" http://192.0.2.11:9000/metrics | grep rbd_collector
 ```
 
-`--noproxy "*"` để curl gọi thẳng compute, không đi qua proxy. Ví dụ kết quả trên một compute:
+`--noproxy "*"` makes curl call the compute directly instead of through the proxy. Sample results from one compute:
 
-| Metric | Giá trị | Ý nghĩa |
+| Metric | Value | Meaning |
 |---|---|---|
-| `libvirt_domain_rbd_collector_disks` | 47 | Số đĩa RBD tìm thấy |
-| `libvirt_domain_rbd_collector_errors` | 0 | Số đĩa đọc lỗi |
-| `libvirt_domain_rbd_collector_skipped` | 0 | Số đĩa bị bỏ qua |
+| `libvirt_domain_rbd_collector_disks` | 47 | RBD disks found |
+| `libvirt_domain_rbd_collector_errors` | 0 | Disks that could not be read |
+| `libvirt_domain_rbd_collector_skipped` | 0 | Disks skipped |
 
-Xem container và log trên mọi compute cùng lúc:
+See the container and its log on every compute at once:
 
 ```bash
 A="ansible -i inventory.ini compute -b -m command -a"
@@ -205,9 +207,9 @@ $A "docker logs --tail 3 libvirt-exporter"
 $A "docker exec libvirt-exporter rbd --version"
 ```
 
-Cần thấy `(healthy)` và `ceph version 20.2.6`. Ansible in `CHANGED` cho mọi lệnh kiểu này, kể cả lệnh chỉ đọc.
+You should see `(healthy)` and `ceph version 20.2.6`. Ansible prints `CHANGED` for every command of this kind, including read-only ones.
 
-Cuối cùng, khai báo các compute vào Prometheus:
+Finally, add the computes to Prometheus:
 
 ```yaml
   - job_name: libvirt
@@ -216,21 +218,21 @@ Cuối cùng, khai báo các compute vào Prometheus:
       - targets: ['192.0.2.11:9000', '192.0.2.12:9000']
 ```
 
-## Bật mật khẩu và HTTPS (không bắt buộc)
+## Enable a password and HTTPS (optional)
 
-Mặc định exporter nghe trên mọi IP của compute, ai nối tới được cổng 9000 cũng đọc được số liệu, gồm cả tên VM và tên project. Nên đặt `libvirt_exporter_interface` là card mạng quản trị. Muốn chặn thì bật mật khẩu (basic auth), HTTPS (TLS), hoặc cả hai.
+By default the exporter listens on every IP of the compute. Anyone who can reach port 9000 can read the metrics, including VM and project names. Set `libvirt_exporter_interface` to the management interface. To restrict access further, enable a password (basic auth), HTTPS (TLS) or both.
 
-| Chọn | Chặn người không có mật khẩu | Mã hoá đường truyền |
+| Choice | Blocks people without the password | Encrypts traffic |
 |---|---|---|
-| Chỉ mật khẩu | Có | Không, mật khẩu đi trên mạng gần như ở dạng đọc được |
-| Chỉ HTTPS | Không | Có |
-| **Cả hai (nên dùng)** | Có | Có |
+| Password only | Yes | No, the password crosses the network in almost readable form |
+| HTTPS only | No | Yes |
+| **Both (recommended)** | Yes | Yes |
 
-Image đã có sẵn `htpasswd` và `openssl`, không phải cài gì lên host.
+The image already contains `htpasswd` and `openssl`, so nothing needs to be installed on the host.
 
-### 1. Tạo mã băm của mật khẩu
+### 1. Hash the password
 
-Chạy trên máy có Docker, ví dụ máy build. Chỉ dùng HTTPS thì bỏ qua bước này.
+Run this on a machine with Docker, such as the build machine. Skip it if you only use HTTPS.
 
 ```bash
 docker run --rm -it --entrypoint htpasswd \
@@ -238,28 +240,28 @@ docker run --rm -it --entrypoint htpasswd \
   -nBC 10 prometheus
 ```
 
-Lệnh hỏi mật khẩu rồi in ra `prometheus:$2y$10$...`. Phần sau dấu `:` là mã băm; từ mã này không đọc ngược ra mật khẩu được.
+The command asks for the password and prints `prometheus:$2y$10$...`. The part after the `:` is the hash. The password cannot be read back from it.
 
-### 2. Chuẩn bị chứng chỉ
+### 2. Prepare the certificate
 
-Chỉ dùng mật khẩu thì bỏ qua bước này. Đặt file vào `/etc/libvirt-exporter/` trên máy chạy Ansible, theo một trong hai dạng:
+Skip this if you only use a password. Put the files in `/etc/libvirt-exporter/` on the Ansible machine, in one of two forms:
 
-| Dạng | File |
+| Form | Files |
 |---|---|
-| Hai file | `server.crt` (chứng chỉ) và `server.key` (khoá) |
-| Một file `.pem` | `server.pem` gộp cả chứng chỉ, chứng chỉ CA trung gian (nếu có) và khoá |
+| Two files | `server.crt` (certificate) and `server.key` (key) |
+| One `.pem` file | `server.pem` containing the certificate, the intermediate CA certificate (if any) and the key |
 
-Cả hai dạng đều phải là PEM, tức mở ra thấy `-----BEGIN ...`. Khoá không được đặt mật khẩu.
+Both forms must be PEM, meaning the file starts with `-----BEGIN ...`. The key must not have a passphrase.
 
-**Có CA nội bộ:** xin một chứng chỉ ghi IP của mọi compute, rồi để hai file, hoặc gộp thành một:
+**With an internal CA:** request a certificate that lists the IP of every compute. Keep the two files, or join them into one:
 
 ```bash
 cat server.crt intermediate-ca.crt server.key | install -m 0600 /dev/stdin /etc/libvirt-exporter/server.pem
 ```
 
-Chứng chỉ của server phải đứng trước chứng chỉ CA. Khoá đặt ở đầu hay cuối đều được.
+The server certificate must come before the CA certificate. The key can be first or last.
 
-**Không có CA:** tạo chứng chỉ tự ký, hạn 825 ngày:
+**Without a CA:** create a self-signed certificate valid for 825 days:
 
 ```bash
 openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
@@ -269,21 +271,21 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
   -out /etc/libvirt-exporter/server.crt
 ```
 
-`subjectAltName` phải có IP của **mọi** compute. Thiếu IP nào thì Prometheus không kết nối được tới compute đó. Thêm compute mới thì tạo lại chứng chỉ.
+`subjectAltName` must contain the IP of **every** compute. Prometheus cannot connect to a compute whose IP is missing. When you add a compute, create the certificate again.
 
-### 3. Tạo `web.yml`
+### 3. Create `web.yml`
 
-File `/etc/libvirt-exporter/web.yml` trên máy chạy Ansible. Chỉ ghi tên file, không ghi đường dẫn:
+The file is `/etc/libvirt-exporter/web.yml` on the Ansible machine. Write file names only, without paths:
 
 ```yaml
-basic_auth_users:                 # bỏ phần này nếu chỉ dùng HTTPS
-  prometheus: "$2y$10$..."        # mã băm ở bước 1
-tls_server_config:                # bỏ phần này nếu chỉ dùng mật khẩu
+basic_auth_users:                 # remove this part if you only use HTTPS
+  prometheus: "$2y$10$..."        # the hash from section 1
+tls_server_config:                # remove this part if you only use a password
   cert_file: server.crt
   key_file: server.key
 ```
 
-Dùng một file `.pem` thì ghi cùng tên ở cả hai dòng:
+With a single `.pem` file, use the same name on both lines:
 
 ```yaml
 tls_server_config:
@@ -295,21 +297,21 @@ tls_server_config:
 chmod 0600 /etc/libvirt-exporter/web.yml
 ```
 
-### 4. Khai báo biến rồi deploy
+### 4. Set the variables and deploy
 
-Thêm vào `vars/site.yml`, rồi chạy `deploy`:
+Add this to `vars/site.yml`, then run `deploy`:
 
 ```yaml
 libvirt_exporter_web_config: "/etc/libvirt-exporter/web.yml"
-libvirt_exporter_web_files:                   # chỉ dùng mật khẩu thì bỏ biến này
+libvirt_exporter_web_files:                   # remove this variable if you only use a password
   - "/etc/libvirt-exporter/server.crt"
   - "/etc/libvirt-exporter/server.key"
-# Một file .pem thì chỉ cần: ["/etc/libvirt-exporter/server.pem"]
+# With one .pem file you only need: ["/etc/libvirt-exporter/server.pem"]
 ```
 
-### 5. Kiểm tra
+### 5. Verify
 
-Khi đã bật, `deploy` và `check` chỉ xem cổng đã mở chưa, vì playbook không biết mật khẩu. Hãy tự thử bằng `curl`. `ca.crt` là chứng chỉ của CA; chứng chỉ tự ký thì dùng chính `server.crt`:
+Once this is enabled, `deploy` and `check` only test whether the port is open, because the playbook does not know the password. Test it yourself with `curl`. `ca.crt` is the CA certificate. For a self-signed certificate use `server.crt` itself:
 
 ```bash
 U=https://192.0.2.11:9000/metrics
@@ -317,66 +319,66 @@ curl -s --noproxy "*" --cacert ca.crt -o /dev/null -w "%{http_code}\n" $U
 curl -s --noproxy "*" --cacert ca.crt -u prometheus $U | grep scrape_success
 ```
 
-Chỉ dùng mật khẩu thì đổi `https` thành `http` và bỏ `--cacert ca.crt`. Kết quả đúng:
+If you only use a password, change `https` to `http` and drop `--cacert ca.crt`. Expected results:
 
-| Chọn | Không có mật khẩu | Đúng mật khẩu | Gọi bằng `http://` |
+| Choice | No password | Correct password | Called over `http://` |
 |---|---|---|---|
-| Chỉ mật khẩu | 401 | 200 | Dùng được |
-| Chỉ HTTPS | 200 | 200 | 400 |
-| Cả hai | 401 | 200 | 400 |
+| Password only | 401 | 200 | Works |
+| HTTPS only | 200 | 200 | 400 |
+| Both | 401 | 200 | 400 |
 
-Khi thành công, lệnh thứ hai in `libvirt_exporter_scrape_success 1`.
+On success the second command prints `libvirt_exporter_scrape_success 1`.
 
-### 6. Sửa Prometheus
+### 6. Update Prometheus
 
-Làm cùng lúc với bước 4, không thì Prometheus sẽ mất số liệu. Ghi mật khẩu thật vào file `.pass` trên máy Prometheus:
+Do this together with section 4, otherwise Prometheus loses the metrics. Write the real password to the `.pass` file on the Prometheus machine:
 
 ```yaml
   - job_name: libvirt
     scrape_interval: 30s
-    scheme: https                 # chỉ dùng mật khẩu thì để http
-    basic_auth:                   # bỏ phần này nếu chỉ dùng HTTPS
+    scheme: https                 # use http if you only use a password
+    basic_auth:                   # remove this part if you only use HTTPS
       username: prometheus
       password_file: /etc/prometheus/libvirt_exporter.pass
-    tls_config:                   # bỏ phần này nếu chỉ dùng mật khẩu
+    tls_config:                   # remove this part if you only use a password
       ca_file: /etc/prometheus/libvirt_exporter_ca.crt
     static_configs:
       - targets: ['192.0.2.11:9000', '192.0.2.12:9000']
 ```
 
-### Thay đổi về sau
+### Later changes
 
-| Muốn | Làm |
+| To | Do this |
 |---|---|
-| Đổi mật khẩu | Sửa mã băm trong `web.yml` → `deploy` → sửa file `.pass` của Prometheus |
-| Thay chứng chỉ | Chép đè file chứng chỉ → `deploy` |
-| Tắt | Xoá hai biến ở bước 4 → `deploy` → bỏ `scheme`, `basic_auth`, `tls_config` trong Prometheus. Role tự xoá chứng chỉ trên compute |
+| Change the password | Change the hash in `web.yml` → `deploy` → change the `.pass` file of Prometheus |
+| Replace the certificate | Overwrite the certificate files → `deploy` |
+| Turn it off | Remove the two variables from section 4 → `deploy` → remove `scheme`, `basic_auth` and `tls_config` in Prometheus. The role deletes the certificates on the computes |
 
-## Lần sau cần làm gì
+## Day-to-day tasks
 
-| Muốn | Làm |
+| To | Do this |
 |---|---|
-| Lên bản exporter hoặc Ceph mới | Bước 1 → sửa `libvirt_exporter_tag` → bước 5 |
-| Cập nhật playbook | Đang ở nhánh: `git pull`. Đang ở tag: `git fetch --tags` rồi `git checkout <tag mới>`. Sau đó `precheck` → `deploy` |
-| Đổi cổng, pool, user Ceph | Sửa `vars/site.yml` → `precheck` → `deploy` |
-| Thay keyring | Chép đè file ở bước 3 → `deploy` |
-| Quay lại bản trước | Đặt `libvirt_exporter_tag` về tag cũ → `deploy` |
-| Thử một compute trước | Thêm `--limit <tên host>` |
-| Gỡ hẳn | `./libvirt-exporter.sh destroy -i inventory.ini -e @vars/site.yml` |
+| Move to a new exporter or Ceph version | Step 1 → change `libvirt_exporter_tag` → step 5 |
+| Update the playbook | On a branch: `git pull`. On a tag: `git fetch --tags`, then `git checkout <new tag>`. Then `precheck` → `deploy` |
+| Change the port, pools or Ceph user | Edit `vars/site.yml` → `precheck` → `deploy` |
+| Replace the keyring | Overwrite the file from step 3 → `deploy` |
+| Go back to the previous version | Set `libvirt_exporter_tag` to the old tag → `deploy` |
+| Try one compute first | Add `--limit <host name>` |
+| Remove everything | `./libvirt-exporter.sh destroy -i inventory.ini -e @vars/site.yml` |
 
-## Lỗi dễ gặp
+## Common errors
 
-| Hiện tượng | Nguyên nhân và cách xử lý |
+| Symptom | Cause and fix |
 |---|---|
-| `REGISTRY: set REGISTRY, for example ...` | Chưa đặt `REGISTRY` khi build |
-| Build báo `no usable Ceph repository` | Bản Ceph đó không có gói cho hệ điều hành của image nền. Chọn bản khác |
-| Tag không đổi mà container vẫn bị tạo lại | Build lại sinh ra image mới dưới cùng tag. Muốn giữ bản cũ thì đặt tag riêng, ví dụ thêm `TAG=1.3.0-ceph20.2.6-r2` trước `./build.sh` |
-| `ansible-playbook not found` | Chưa cài Ansible. Ansible nằm trong virtualenv thì `export ANSIBLE_VENV=/đường/dẫn/venv` |
-| `couldn't resolve module/action 'community.docker...'` | Chưa cài collection: `ansible-galaxy collection install -r requirements.yml` |
-| `is not a complete image name` | Thiếu `libvirt_exporter_registry`, `_namespace` hoặc `_tag` trong `vars/site.yml` |
-| `401 Unauthorized` khi pull | Registry không cho tải ẩn danh. Đặt `libvirt_exporter_registry_username` và `_password`, xem [variables.md](variables.md) |
-| `The host has no polkit action org.libvirt.unix.monitor` | Compute chưa có file khai báo quyền xem của libvirt, hay gặp khi libvirt chạy trong container. Đặt `libvirt_exporter_install_polkit_action: true` trong `vars/site.yml` rồi chạy lại, xem [variables.md](variables.md) |
-| `port 9000 is used by pid ...` | Chương trình khác giữ cổng, thường là exporter cũ cài bằng systemd. Dừng nó, hoặc đổi `libvirt_exporter_port` |
-| `read mon_host: ceph-conf for ... exit status 1` | File ở dòng `conf` không có `mon_host`, bị rỗng, sai cú pháp, hoặc ghi nhầm file keyring. Kiểm bằng `grep mon_host <file>`. Tên cụm (`name`) không cần trùng với gì |
-| Dừng ở bước thử quyền | Sai user, keyring hoặc pool. Container cũ vẫn chạy; sửa rồi deploy lại |
-| Sửa biến rồi deploy mà vẫn ra bản cũ | Sửa nhầm file. Xem lại `cat vars/site.yml` trước khi deploy |
+| `REGISTRY: set REGISTRY, for example ...` | `REGISTRY` was not set for the build |
+| The build reports `no usable Ceph repository` | That Ceph version has no packages for the operating system of the base image. Choose another version |
+| The tag is the same but the container is recreated | Building again produced a new image under the same tag. To keep the old one use your own tag, for example put `TAG=1.3.0-ceph20.2.6-r2` before `./build.sh` |
+| `ansible-playbook not found` | Ansible is not installed. If it is in a virtualenv, run `export ANSIBLE_VENV=/path/to/venv` |
+| `couldn't resolve module/action 'community.docker...'` | The collection is missing: `ansible-galaxy collection install -r requirements.yml` |
+| `is not a complete image name` | `libvirt_exporter_registry`, `_namespace` or `_tag` is missing in `vars/site.yml` |
+| `401 Unauthorized` when pulling | The registry refuses anonymous pulls. Set `libvirt_exporter_registry_username` and `_password`, see [variables.md](variables.md) |
+| `The host has no polkit action org.libvirt.unix.monitor` | The compute lacks the file that declares libvirt's view permission, which is common when libvirt runs in a container. Set `libvirt_exporter_install_polkit_action: true` in `vars/site.yml` and run again, see [variables.md](variables.md) |
+| `port 9000 is used by pid ...` | Another program holds the port, usually the old exporter. Stop it with `systemctl stop`, even if it is a container managed by systemd (after a plain `docker stop`, systemd starts it again), or change `libvirt_exporter_port` |
+| `read mon_host: ceph-conf for ... exit status 1` | The file in `conf` has no `mon_host`, is empty, has a syntax error, or is really a keyring. Check with `grep mon_host <file>`. The cluster `name` does not have to match anything |
+| It stops at the access test | Wrong user, keyring or pool. The old container and configuration are intact. Fix it and deploy again |
+| You changed a variable but still get the old version | You edited the wrong file. Check `cat vars/site.yml` before deploying |

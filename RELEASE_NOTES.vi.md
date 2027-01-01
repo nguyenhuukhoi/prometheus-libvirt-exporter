@@ -119,5 +119,5 @@ này thì vẫn là HTTP không mật khẩu.
 Dự án dùng thư viện có sẵn trong repo và GoReleaser v2 để tạo file nén cho Linux amd64 và arm64, cùng gói DEB, RPM và APK. CI chạy
 Go 1.26 và 1.27. Target Docker `ceph` chạy bằng user thường, giờ mặc định là Squid (19.x) từ Ubuntu 24.04. Cần Reef (18.x) thì
 build với `--build-arg BASE_IMAGE=debian:trixie-slim`. Cần đúng một bản client thì đặt `CEPH_VERSION`. Image nền không có bản đó
-thì lấy gói của Ceph trên `download.ceph.com`. `docker/build.sh` build, gắn tag và push image. [Role Ansible](deploy/ansible/README.md)
+thì lấy gói của Ceph trên `download.ceph.com`. `docker/build.sh` build, gắn tag và push image. [Role Ansible](deploy/ansible/README.vi.md)
 triển khai image lên nhiều compute. Xem [ví dụ build](docs/vi/install-docker.md#1-chọn-và-kiểm-tra-một-image).

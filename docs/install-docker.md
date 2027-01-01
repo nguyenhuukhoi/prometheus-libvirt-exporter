@@ -409,6 +409,7 @@ sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
 **If the check fails**, fix the reported error and repeat the check before continuing.
 
 - `Action org.libvirt.unix.monitor is not registered` — [check the Kolla host policy](troubleshooting.md#missing-libvirt-monitor-action-on-kolla).
+- `access denied by policy` — [check the account the policy allows](troubleshooting.md#common-problems).
 - `rbd info: exit status 5` — [run the query inside the image](troubleshooting.md#docker-check-reports-rbd-info-exit-status-5).
 - `exit status 13` — [check the keyring and pool permissions](troubleshooting.md#rbd-query-failed-with-info-exit-status-13).
 
@@ -418,6 +419,9 @@ sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
 sudo ./install.sh --docker --image "${image:?select the Ceph image}" \
   --ceph-config /etc/libvirt-exporter/clusters.yml
 ```
+
+Docker may print `IPv4 forwarding is disabled`. The exporter uses the host
+network, so you can ignore it.
 
 The script uses `ss` and `curl` on the host. It sets the restart policy to
 `unless-stopped` after verification. If the image flag is omitted it uses
@@ -460,6 +464,7 @@ sudo docker run --rm --network host --read-only \
 **If the check fails**, fix the reported error and repeat the check before continuing.
 
 - `Action org.libvirt.unix.monitor is not registered` — [check the Kolla host policy](troubleshooting.md#missing-libvirt-monitor-action-on-kolla).
+- `access denied by policy` — [check the account the policy allows](troubleshooting.md#common-problems).
 - `rbd info: exit status 5` — [run the query inside the image](troubleshooting.md#docker-check-reports-rbd-info-exit-status-5).
 - `exit status 13` — [check the keyring and pool permissions](troubleshooting.md#rbd-query-failed-with-info-exit-status-13).
 
