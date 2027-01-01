@@ -20,6 +20,9 @@ nfpms:
     license: MIT
     formats: [apk, deb, rpm]
     bindir: /usr/bin
+    scripts:
+      postinstall: debian/postinstall.sh
+      preremove: debian/preremove.sh
     contents:
       - src: debian/prometheus-libvirt-exporter.service
         dst: /usr/lib/systemd/system/prometheus-libvirt-exporter.service

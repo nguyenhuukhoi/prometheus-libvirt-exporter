@@ -8,6 +8,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/alecthomas/kingpin/v2"
@@ -201,6 +202,9 @@ type LibvirtExporter struct {
 	uri    string
 	driver libvirt.ConnectURI
 	rbd    rbdSource
+
+	stuckMu    sync.Mutex
+	stuckUntil map[libvirt.UUID]time.Time
 }
 
 // NewLibvirtExporter creates a new Prometheus exporter for libvirt.

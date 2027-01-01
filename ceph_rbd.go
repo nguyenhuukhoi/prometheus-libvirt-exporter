@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -99,7 +100,7 @@ func newRBDCollector(c rbdConfig) (*rbdCollector, error) {
 }
 
 // When a disk moves, disappears or becomes ambiguous, do not publish its
-// former cluster's samples while waiting for the next refresh.
+// previous samples while waiting for the next refresh.
 type attachment struct{ id, domain, target, image string }
 type diskMetric struct {
 	prometheus.Metric
@@ -109,13 +110,13 @@ type diskMetric struct {
 // Publish only completed scans. Concurrent scrapes reuse the same immutable
 // snapshot and never wait for the Ceph CLI or hold a libvirt connection for it.
 func (r *rbdCollector) collect(ch chan<- prometheus.Metric, host string, domains []domainMeta) {
-	var active map[attachment]bool
-	if r.name != "" {
-		active = make(map[attachment]bool, len(domains))
-		for _, d := range domains {
-			for _, disk := range d.libvirtSchema.Devices.Disks {
-				active[attachment{d.instanceId, d.domainName, disk.Target.Device, disk.Source.Name}] = true
-			}
+	active := make(map[attachment]bool, len(domains))
+	for _, d := range domains {
+		if d.libvirtDomain.ID < 0 {
+			continue
+		}
+		for _, disk := range d.libvirtSchema.Devices.Disks {
+			active[attachment{d.instanceId, d.domainName, disk.Target.Device, disk.Source.Name}] = true
 		}
 	}
 	r.mu.Lock()
@@ -176,6 +177,17 @@ func (r *rbdCollector) allows(image string) bool {
 		(len(r.pools) == 0 || r.pools[pool])
 }
 
+// Reading image metadata is cheap. Timeouts here mean the pool does not answer.
+// A usage query can time out on one large image alone.
+type rbdInfoError struct{ err error }
+
+func (e rbdInfoError) Error() string { return "info: " + e.err.Error() }
+func (e rbdInfoError) Unwrap() error { return e.err }
+
+// Stop querying a pool after this many metadata timeouts in a row. Otherwise
+// a scan of 50 disks waits for more than 16 minutes with the default timeout.
+const maxPoolTimeouts = 3
+
 func (r *rbdCollector) usage(image string) (*rbdUsage, uint64, error) {
 	var info struct {
 		ID              string
@@ -184,7 +196,7 @@ func (r *rbdCollector) usage(image string) (*rbdUsage, uint64, error) {
 		Features, Flags []string
 	}
 	if err := r.query("info", image, &info); err != nil {
-		return nil, 0, fmt.Errorf("info: %w", err)
+		return nil, 0, rbdInfoError{err}
 	}
 	if info.ID == "" || info.Size == nil || info.Snapshots == nil {
 		return nil, 0, fmt.Errorf("incomplete image info")
@@ -218,7 +230,7 @@ func (r *rbdCollector) scan(host string, domains []domainMeta) []prometheus.Metr
 	var key attachment
 	emit := func(desc *prometheus.Desc, value uint64, labels ...string) {
 		m := prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, float64(value), labels...)
-		if r.name != "" && key.image != "" {
+		if key.image != "" {
 			m = diskMetric{m, key}
 		}
 		metrics = append(metrics, m)
@@ -227,6 +239,7 @@ func (r *rbdCollector) scan(host string, domains []domainMeta) []prometheus.Metr
 	// One example per distinct error and pool per cluster scan. Cap even
 	// when a compute has many pools. Metrics still count every failure.
 	logged := make(map[string]bool)
+	timeouts := make(map[string]int)
 	for _, d := range domains {
 		if d.libvirtDomain.ID < 0 {
 			continue
@@ -242,7 +255,20 @@ func (r *rbdCollector) scan(host string, domains []domainMeta) []prometheus.Metr
 				continue
 			}
 			parts := strings.Split(image, "/")
+			if timeouts[parts[0]] >= maxPoolTimeouts {
+				failures++
+				continue
+			}
 			v, snapshots, err := r.usage(image)
+			var infoErr rbdInfoError
+			if errors.As(err, &infoErr) && errors.Is(err, context.DeadlineExceeded) {
+				timeouts[parts[0]]++
+				if timeouts[parts[0]] == maxPoolTimeouts {
+					logger.Warn("RBD pool is not answering, skipping its remaining disks in this scan", "ceph_cluster", r.clusterName(), "pool", parts[0])
+				}
+			} else {
+				timeouts[parts[0]] = 0
+			}
 			if err != nil {
 				failures++
 				reason := parts[0] + "/" + err.Error()

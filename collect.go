@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"net"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/digitalocean/go-libvirt"
+	"github.com/digitalocean/go-libvirt/socket/dialers"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/nguyenhuukhoi/prometheus-libvirt-exporter/libvirt_schema"
@@ -68,18 +70,21 @@ func (e *LibvirtExporter) connectLibvirt(dialTimeout, requestTimeout time.Durati
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = conn.SetDeadline(time.Now().Add(requestTimeout)); err != nil {
-		conn.Close()
-		return nil, nil, err
-	}
-	l := libvirt.New(conn)
+	// Close the connection instead of setting a read deadline. go-libvirt treats
+	// an expired deadline as temporary and retries the read in a busy loop.
+	expire := time.AfterFunc(requestTimeout, func() { conn.Close() })
+	l := libvirt.NewWithDialer(dialers.NewAlreadyConnected(conn))
 	if err = l.ConnectToURI(e.driver); err != nil {
+		expire.Stop()
 		conn.Close()
 		return nil, nil, err
 	}
 	return l, func() {
-		l.Disconnect()
+		// Closing the socket ends the session in libvirtd. An RPC to say
+		// goodbye could wait behind a call that never finishes.
+		expire.Stop()
 		conn.Close()
+		<-l.Disconnected()
 	}, nil
 }
 
@@ -120,43 +125,56 @@ func (e *LibvirtExporter) collectDomains(ch chan<- prometheus.Metric, l domainCl
 	ch <- prometheus.MustNewConstMetric(libvirtDomainNumbers, prometheus.GaugeValue, float64(len(domains)), host)
 	var failures int
 	var metadata []domainMeta
-	// Overlap independent I/O groups with XML retrieval. Limit concurrency
-	// to two batch calls per host regardless of VM count.
+	// Overlap both batches with XML retrieval. Limit concurrency to two batch
+	// calls per host regardless of VM count.
 	batch := make(map[libvirt.UUID][]libvirt.TypedParam)
-	results := make(chan []libvirt.DomainStatsRecord, 2)
-	if len(domains) > 0 {
-		for _, groups := range []libvirt.DomainStatsTypes{
-			libvirt.DomainStatsState | libvirt.DomainStatsCPUTotal | libvirt.DomainStatsVCPU | libvirt.DomainStatsInterface,
-			libvirt.DomainStatsBalloon | libvirt.DomainStatsBlock,
-		} {
-			go func() {
-				records, err := l.ConnectGetAllDomainStats(nil, uint32(groups), uint32(libvirt.ConnectGetAllDomainsStatsActive))
-				if err != nil {
-					logger.Warn("batch stats unavailable, using individual RPCs", "err", err)
-					records = nil
-				}
-				results <- records
-			}()
-		}
+	stuck := 0
+	markStuck := func(id libvirt.UUID) {
+		stuck++
+		e.markStuck(id)
+	}
+	parts := splitActive(domains)
+	results := make(chan []libvirt.DomainStatsRecord, len(parts))
+	for _, part := range parts {
+		go func() {
+			if len(part) == 0 {
+				results <- nil
+				return
+			}
+			records, err := batchStats(l, part)
+			if err != nil {
+				logger.Warn("batch stats unavailable, using individual RPCs", "err", err)
+				records = nil
+			}
+			results <- records
+		}()
 	}
 	for _, d := range domains {
-		m, err := readDomain(l, d)
+		if stuck >= maxStuckCalls {
+			failures++
+			logger.Warn("domain metadata unavailable", "domain", d.Name, "err", errCallSkipped)
+			continue
+		}
+		m, err := bounded(callTimeout, func() (domainMeta, error) { return readDomain(l, d) })
 		if err != nil {
 			failures++
+			if errors.Is(err, errCallTimeout) {
+				markStuck(d.UUID)
+			}
 			logger.Warn("domain metadata unavailable", "domain", d.Name, "err", err)
 			continue
 		}
 		metadata = append(metadata, m)
 	}
-	if len(domains) > 0 {
-		for range 2 {
-			for _, r := range <-results {
-				batch[r.Dom.UUID] = append(batch[r.Dom.UUID], r.Params...)
-			}
+	for range parts {
+		for _, r := range <-results {
+			batch[r.Dom.UUID] = r.Params
 		}
 	}
 	for _, m := range metadata {
-		failures += collectDomain(ch, l, host, m, batch[m.libvirtDomain.UUID])
+		id := m.libvirtDomain.UUID
+		calls := &domainCalls{domainClient: l, skip: stuck >= maxStuckCalls || e.isStuck(id), onStuck: func() { markStuck(id) }}
+		failures += collectDomain(ch, calls, host, m, batch[id])
 	}
 	if e.rbd != nil {
 		e.rbd.collect(ch, host, metadata)
@@ -181,7 +199,18 @@ func collectDomain(ch chan<- prometheus.Metric, l domainClient, host string, m d
 		return 0
 	}
 	failures := 0
-	fail := func(op string, err error) { failures++; logger.Warn(op, "domain", d.Name, "err", err) }
+	skipped := false
+	fail := func(op string, err error) {
+		// Report the calls skipped for one stuck domain once.
+		if errors.Is(err, errCallTimeout) || errors.Is(err, errCallSkipped) {
+			if skipped {
+				return
+			}
+			skipped = true
+		}
+		failures++
+		logger.Warn(op, "domain", d.Name, "err", err)
+	}
 	if !slices.ContainsFunc(params, func(p libvirt.TypedParam) bool { return strings.HasPrefix(p.Field, "vcpu.") }) {
 		records, err := l.ConnectGetAllDomainStats([]libvirt.Domain{d}, uint32(libvirt.DomainStatsVCPU), 0)
 		if err != nil {

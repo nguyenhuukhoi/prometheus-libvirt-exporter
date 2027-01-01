@@ -173,7 +173,13 @@ if [[ $mode == docker ]]; then
     # Pin the local image so the checked and deployed bytes are identical.
     image_id=$(docker image inspect --format '{{.Id}}' "$image") || die "Build or pull $image first"
     [[ $image_id == sha256:* ]] || die "Cannot resolve local image $image"
-    mounts=(--mount "type=bind,src=$socket,dst=$socket,readonly")
+    # Mount the directory. A bind-mounted socket file keeps pointing at the old
+    # socket after libvirt restarts and recreates it.
+    socket_dir=${socket%/*}
+    case "$socket_dir" in
+        ""|/run|/var/run) die "Mounting $socket_dir would expose unrelated sockets. Put the libvirt socket in its own directory." ;;
+    esac
+    mounts=(--mount "type=bind,src=$socket_dir,dst=$socket_dir,readonly")
     if [[ -n $ceph || -n $web ]]; then
         for path in "$ceph" "$web"; do
             [[ -n $path ]] || continue

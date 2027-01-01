@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -46,7 +47,11 @@ func (f *fixtureClient) DomainMemoryStats(libvirt.Domain, uint32, uint32) ([]lib
 }
 func (f *fixtureClient) ConnectGetAllDomainStats(d []libvirt.Domain, stats, flags uint32) ([]libvirt.DomainStatsRecord, error) {
 	f.calls.Add(1)
-	if f.fallback && len(d) == 0 {
+	batch := stats&uint32(libvirt.DomainStatsState) != 0
+	if len(d) > 0 && !slices.ContainsFunc(d, func(d libvirt.Domain) bool { return d.UUID == libvirt.UUID{2} }) {
+		return nil, nil
+	}
+	if f.fallback && batch {
 		return nil, errors.New("batch unsupported")
 	}
 	r := libvirt.DomainStatsRecord{Dom: libvirt.Domain{UUID: libvirt.UUID{2}}}
@@ -61,16 +66,17 @@ func (f *fixtureClient) ConnectGetAllDomainStats(d []libvirt.Domain, stats, flag
 		for n, k := range []string{"rd.reqs", "rd.bytes", "wr.reqs", "wr.bytes"} {
 			add("block.7."+k, uint64(n+1))
 		}
-		return []libvirt.DomainStatsRecord{r}, nil
 	}
-	add("vcpu.0.delay", uint64(250000000))
-	add("vcpu.0.wait", uint64(100000000))
-	add("vcpu.0.time", uint64(2000000000))
-	if !f.fallback {
+	if stats&uint32(libvirt.DomainStatsVCPU) != 0 {
+		add("vcpu.0.delay", uint64(250000000))
+		add("vcpu.0.wait", uint64(100000000))
+		add("vcpu.0.time", uint64(2000000000))
+		add("vcpu.current", uint32(2))
+	}
+	if batch {
 		add("net.3.name", "tap0")
 		add("cpu.time", uint64(1500000000))
 		add("state.state", int32(1))
-		add("vcpu.current", uint32(2))
 		for n, k := range []string{"rx.bytes", "rx.pkts", "rx.errs", "rx.drop", "tx.bytes", "tx.pkts", "tx.errs", "tx.drop"} {
 			add("net.3."+k, int64(n+5))
 		}

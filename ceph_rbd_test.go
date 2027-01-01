@@ -197,3 +197,70 @@ func TestRBDTimeout(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestRBDDetachedDisk(t *testing.T) {
+	r, d := testRBD(t)
+	r.run = func(_ context.Context, args ...string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), " du ") {
+			return []byte(duJSON), nil
+		}
+		return []byte(infoJSON), nil
+	}
+	r.metrics = r.scan("compute", []domainMeta{d})
+	r.next = time.Now().Add(time.Hour)
+	off := d
+	off.libvirtDomain.ID = -1
+	for _, tc := range []struct {
+		domains []domainMeta
+		want    int
+	}{{[]domainMeta{d}, 7}, {nil, 4}, {[]domainMeta{off}, 4}} {
+		out := make(chan prometheus.Metric, 20)
+		r.collect(out, "compute", tc.domains)
+		if len(out) != tc.want {
+			t.Fatalf("got %d samples, want %d", len(out), tc.want)
+		}
+	}
+}
+
+func TestRBDUnreachablePool(t *testing.T) {
+	r, d := testRBD(t)
+	r.config.timeout = time.Millisecond
+	disk := d.libvirtSchema.Devices.Disks[0]
+	d.libvirtSchema.Devices.Disks = nil
+	for range 20 {
+		disk.Source.Name = "volumes/vol-1"
+		d.libvirtSchema.Devices.Disks = append(d.libvirtSchema.Devices.Disks, disk)
+	}
+	disk.Source.Name = "vms/ok"
+	d.libvirtSchema.Devices.Disks = append(d.libvirtSchema.Devices.Disks, disk)
+	for _, tc := range []struct {
+		slow  string
+		calls int
+	}{{"info", maxPoolTimeouts + 2}, {"du", 42}} {
+		calls := 0
+		r.run = func(ctx context.Context, args ...string) ([]byte, error) {
+			calls++
+			line := strings.Join(args, " ")
+			if strings.Contains(line, " "+tc.slow+" volumes/") {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			if strings.Contains(line, " du ") {
+				return []byte(duJSON), nil
+			}
+			return []byte(infoJSON), nil
+		}
+		v := map[*prometheus.Desc]float64{}
+		for _, m := range r.scan("compute", []domainMeta{d}) {
+			var out dto.Metric
+			if err := m.Write(&out); err != nil {
+				t.Fatal(err)
+			}
+			v[m.Desc()] = out.GetGauge().GetValue()
+		}
+		// Every disk in the slow pool failed. The other pool was still queried.
+		if calls != tc.calls || v[r.desc.errors] != 20 || v[r.desc.used] == 0 {
+			t.Fatalf("slow %s: %d calls, %v", tc.slow, calls, v)
+		}
+	}
+}

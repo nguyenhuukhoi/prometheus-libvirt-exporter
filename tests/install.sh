@@ -157,6 +157,8 @@ for RUNTIME in host docker podman; do
     grep -Fq 'sha256:checked --check-config' "$LOG"
     grep -Fq 'docker run -d --name prometheus-libvirt-exporter' "$LOG"
     grep -Fq -- "--env LIBVIRT_HEALTH_SOCKET=$tmp/libvirt-sock-ro" "$LOG"
+    # Mount the directory so the container sees a recreated socket.
+    test "$(grep -Fc -- "--mount type=bind,src=$tmp,dst=$tmp,readonly" "$LOG")" = 2
     if grep -Fq 'LIBVIRT_HEALTH_MODE=tcp' "$LOG"; then exit 1; fi
     grep -Fx 'docker update --restart unless-stopped testcid' "$LOG"
     if grep -E '^(useradd|groupadd|systemctl) ' "$LOG"; then exit 1; fi

@@ -11,7 +11,7 @@ import (
 )
 
 // The Docker probe runs in a separate process without the server's flags.
-func (e LibvirtExporter) checkHealth() error {
+func (e *LibvirtExporter) checkHealth() error {
 	address := os.Getenv("LIBVIRT_HEALTH_ADDRESS")
 	if address == "" {
 		address = "127.0.0.1:9000"
@@ -19,15 +19,16 @@ func (e LibvirtExporter) checkHealth() error {
 	if err := checkListener(address, os.Getenv("LIBVIRT_HEALTH_MODE")); err != nil {
 		return fmt.Errorf("web health check: %w", err)
 	}
+	probe := &LibvirtExporter{uri: e.uri, driver: e.driver}
 	if socket := os.Getenv("LIBVIRT_HEALTH_SOCKET"); socket != "" {
-		e.uri = socket
-	} else if e.uri == "/var/run/libvirt/libvirt-sock-ro" {
+		probe.uri = socket
+	} else if probe.uri == "/var/run/libvirt/libvirt-sock-ro" {
 		// The scratch image has no /var/run symlink.
-		if _, err := os.Stat(e.uri); os.IsNotExist(err) {
-			e.uri = "/run/libvirt/libvirt-sock-ro"
+		if _, err := os.Stat(probe.uri); os.IsNotExist(err) {
+			probe.uri = "/run/libvirt/libvirt-sock-ro"
 		}
 	}
-	l, closeConn, err := e.connectLibvirt(2*time.Second, 4*time.Second)
+	l, closeConn, err := probe.connectLibvirt(2*time.Second, 4*time.Second)
 	if err != nil {
 		return fmt.Errorf("libvirt connection: %w", err)
 	}
