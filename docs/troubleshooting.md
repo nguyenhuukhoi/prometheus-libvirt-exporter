@@ -1,5 +1,7 @@
 # Troubleshooting and rollback
 
+**English** | [Tiếng Việt](vi/troubleshooting.md)
+
 ## Common problems
 
 - **Existing UID or GID will not be changed**. Follow the

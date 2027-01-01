@@ -1,5 +1,7 @@
 # Install the exporter with Docker
 
+**English** | [Tiếng Việt](vi/install-docker.md)
+
 Choose your steps in the [overview](ceph-rbd.md#overview) first.
 
 ## Option B (Docker)
@@ -67,12 +69,12 @@ cd prometheus-libvirt-exporter
 
 Build the `ceph` target to include the exporter and the Ceph tools.
 These settings select the **client inside the image**. They leave the
-compute\x27s packages and the Ceph cluster unchanged. If you monitor several
+compute's packages and the Ceph cluster unchanged. If you monitor several
 clusters, the same client must work with all of them.
 
 | Build argument | What to choose |
 | --- | --- |
-| `CEPH_VERSION` | Omit it to install the `ceph-common` that the base image offers. An upstream version such as `20.2.6` is taken from the base image\x27s repositories when they have it, otherwise from `download.ceph.com`. A full package version selects one specific build. |
+| `CEPH_VERSION` | Omit it to install the `ceph-common` that the base image offers. An upstream version such as `20.2.6` is taken from the base image's repositories when they have it, otherwise from `download.ceph.com`. A full package version selects one specific build. |
 | `CEPH_REPO` | Forces another APT repository for `CEPH_VERSION`, such as `https://download.ceph.com/debian-20.2.6` or a local mirror. |
 | `BASE_IMAGE` | `ubuntu:24.04` by default. Use another Ubuntu or Debian image to get another series without `CEPH_VERSION`. |
 
@@ -97,7 +99,7 @@ sudo docker build --network=host -f docker/Dockerfile --target ceph -t "$image" 
 ##### Official Ceph
 
 Use this for an exact upstream release. Ceph must publish packages for the
-base image\x27s release, here `noble`. The first command prints `200` when it does.
+base image's release, here `noble`. The first command prints `200` when it does.
 
 ```bash
 version=20.2.6
@@ -118,9 +120,9 @@ Export the proxy variables, then add the three arguments to either build.
 Each `--build-arg` without a value reads the matching variable from your shell.
 
 ```bash
-export http_proxy=\x27http://proxy.example.com:3128\x27
-export https_proxy=\x27http://proxy.example.com:3128\x27
-export no_proxy=\x27localhost,127.0.0.1,::1,registry.example.com\x27
+export http_proxy='http://proxy.example.com:3128'
+export https_proxy='http://proxy.example.com:3128'
+export no_proxy='localhost,127.0.0.1,::1,registry.example.com'
 image="libvirt-exporter:squid"
 sudo --preserve-env=http_proxy,https_proxy,no_proxy \
   docker build --network=host -f docker/Dockerfile --target ceph \

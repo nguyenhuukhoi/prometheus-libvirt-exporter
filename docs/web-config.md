@@ -1,5 +1,7 @@
 # Protect the exporter endpoint
 
+**English** | [Tiếng Việt](vi/web-config.md)
+
 The exporter uses [Prometheus exporter-toolkit](https://github.com/prometheus/exporter-toolkit/blob/master/docs/web-configuration.md)
 with the same `--web.config.file` option as Node Exporter. The default
 without the option is unauthenticated HTTP. A configuration file must

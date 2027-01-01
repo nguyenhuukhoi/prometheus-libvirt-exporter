@@ -1,5 +1,7 @@
 # Prometheus Libvirt Exporter 1.3.0
 
+**English** | [Tiếng Việt](RELEASE_NOTES.vi.md)
+
 This version adds optional Ceph RBD usage metrics, guest swap counters
 and authenticated scraping. It also batches libvirt queries and reports
 partial collection failures. Existing installations can continue to use

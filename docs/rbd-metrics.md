@@ -1,5 +1,7 @@
 # RBD metrics, queries and refresh timing
 
+**English** | [Tiếng Việt](vi/rbd-metrics.md)
+
 ## RBD metrics
 
 All eight `libvirt_domain_rbd_*` metrics are **gauges**. Read the values

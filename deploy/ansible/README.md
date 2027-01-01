@@ -55,7 +55,7 @@ Thử một compute trước thì thêm `--limit <host>`.
 | [Hướng dẫn triển khai](docs/deployment-guide.md) | Từng bước có giải thích: build, key Ceph, deploy, kiểm tra, nâng cấp, lỗi dễ gặp |
 | [Biến cấu hình](docs/variables.md) | Các biến hay dùng và mặc định |
 | [Build image](docs/build-image.md) | Biến khi build, chọn phiên bản Ceph, build qua proxy |
-| [Ghi chú phát hành](../../RELEASE_NOTES.md) | Thay đổi của exporter theo phiên bản |
+| [Ghi chú phát hành](../../RELEASE_NOTES.vi.md) | Thay đổi của exporter theo phiên bản |
 
 ## Giấy phép
 
