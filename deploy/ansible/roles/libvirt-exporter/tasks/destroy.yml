@@ -11,5 +11,8 @@
 - name: Remove generated configuration
   become: true
   ansible.builtin.file:
-    path: "{{ libvirt_exporter_config_dir }}"
+    path: "{{ item }}"
     state: absent
+  loop:
+    - "{{ libvirt_exporter_config_dir }}"
+    - "{{ libvirt_exporter_staging_dir }}"

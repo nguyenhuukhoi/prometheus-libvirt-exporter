@@ -28,7 +28,7 @@ libvirt_exporter_environment: {}
 # The directory is mounted, not the socket file, so the exporter still sees
 # the socket after libvirtd recreates it.
 libvirt_exporter_default_volumes:
-  - "{{ libvirt_exporter_config_dir }}:/etc/libvirt-exporter:ro"
+  - "{{ libvirt_exporter_target_dir }}:/etc/libvirt-exporter:ro"
   - "/etc/localtime:/etc/localtime:ro"
   - "/run/libvirt:/run/libvirt:ro"
 libvirt_exporter_extra_volumes: []
@@ -110,6 +110,9 @@ libvirt_exporter_healthcheck_timeout: "10s"
 ####################
 # Derived values
 ####################
+# deploy tests the new files here before it writes them to the real directory.
+libvirt_exporter_staging_dir: "{{ libvirt_exporter_config_dir }}.new"
+libvirt_exporter_target_dir: "{{ libvirt_exporter_config_dir }}"
 libvirt_exporter_gid: "{{ libvirt_exporter_user.split(':') | last }}"
 libvirt_exporter_listen: "{{ '[' ~ libvirt_exporter_listen_address ~ ']' if ':' in libvirt_exporter_listen_address else libvirt_exporter_listen_address }}:{{ libvirt_exporter_port }}"
 libvirt_exporter_probe_host: "{{ '127.0.0.1' if libvirt_exporter_listen_address in ['', '0.0.0.0', '::'] else libvirt_exporter_listen_address }}"

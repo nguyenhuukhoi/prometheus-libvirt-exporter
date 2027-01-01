@@ -1,9 +1,19 @@
 ---
-# Runs next to the current container and opens no port, so a failure leaves
-# the running exporter untouched.
+# Tests a temporary copy of the new configuration, next to the current container
+# and without opening a port. A failure leaves the running exporter and the files
+# it reads at its next start untouched.
 - name: Test libvirt and Ceph access
   become: true
   block:
+    - name: Remove leftovers of an interrupted run
+      ansible.builtin.file:
+        path: "{{ libvirt_exporter_staging_dir }}"
+        state: absent
+      changed_when: false
+
+    - name: Write the configuration to a temporary directory
+      ansible.builtin.include_tasks: config_files.yml
+
     - name: Run the access check container
       community.docker.docker_container:
         name: "{{ libvirt_exporter_container_name }}-check"
@@ -31,6 +41,12 @@
     - name: Report the failed access check
       ansible.builtin.fail:
         msg:
-          - "The exporter cannot reach libvirt or Ceph. The running container was not changed. Fix the variables and deploy again."
+          - "The exporter cannot reach libvirt or Ceph. The running container and its configuration were not changed. Fix the variables and deploy again."
           - "{{ libvirt_exporter_access.msg | default('') }}"
           - "{{ (libvirt_exporter_access.container | default({}, true)).Output | default('') }}"
+  always:
+    - name: Remove the temporary configuration
+      ansible.builtin.file:
+        path: "{{ libvirt_exporter_staging_dir }}"
+        state: absent
+      changed_when: false

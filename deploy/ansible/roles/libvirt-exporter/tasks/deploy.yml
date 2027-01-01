@@ -5,17 +5,22 @@
 - name: Prepare the polkit action
   ansible.builtin.import_tasks: polkit.yml
 
-- name: Configure libvirt-exporter
-  ansible.builtin.import_tasks: config.yml
+- name: Validate settings and source files
+  ansible.builtin.import_tasks: validate.yml
 
 - name: Prepare registry access
   ansible.builtin.import_tasks: login.yml
 
-- name: Test access before replacing the container
+- name: Test the new configuration before using it
   ansible.builtin.include_tasks: access_check.yml
+  vars:
+    libvirt_exporter_target_dir: "{{ libvirt_exporter_staging_dir }}"
   when:
     - libvirt_exporter_access_check | bool
     - not ansible_check_mode
+
+- name: Write the configuration
+  ansible.builtin.import_tasks: config_files.yml
 
 - name: Create or update the container
   ansible.builtin.import_tasks: container.yml
