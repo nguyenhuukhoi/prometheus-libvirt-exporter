@@ -1,0 +1,145 @@
+---
+####################
+# Image (see docker/build.sh)
+####################
+# registry/namespace/name:tag, exactly the IMAGE= line printed by build.sh.
+libvirt_exporter_registry: ""
+libvirt_exporter_namespace: ""
+libvirt_exporter_image_name: "libvirt-exporter"
+libvirt_exporter_tag: ""
+libvirt_exporter_image_full: "{{ [libvirt_exporter_registry, libvirt_exporter_namespace, libvirt_exporter_image_name] | select | join('/') }}:{{ libvirt_exporter_tag }}"
+# Only for a registry that refuses anonymous pulls. Docker keeps the login in
+# root's ~/.docker/config.json on every compute.
+libvirt_exporter_registry_username: ""
+libvirt_exporter_registry_password: ""
+
+####################
+# Container
+####################
+libvirt_exporter_container_name: "libvirt-exporter"
+libvirt_exporter_binary: "/usr/bin/prometheus-libvirt-exporter"
+# Numeric UID:GID that libvirt allows to monitor domains. 42472 is the
+# prometheus user of a containerized libvirt built by OpenStack Kolla.
+libvirt_exporter_user: "42472:42472"
+# Directory on the compute, owned by this role. Mounted read-only at
+# /etc/libvirt-exporter inside the container.
+libvirt_exporter_config_dir: "/etc/prometheus-libvirt-exporter"
+libvirt_exporter_environment: {}
+# The directory is mounted, not the socket file, so the exporter still sees
+# the socket after libvirtd recreates it.
+libvirt_exporter_default_volumes:
+  - "{{ libvirt_exporter_config_dir }}:/etc/libvirt-exporter:ro"
+  - "/etc/localtime:/etc/localtime:ro"
+  - "/run/libvirt:/run/libvirt:ro"
+libvirt_exporter_extra_volumes: []
+# Empty: no limit. Examples: "512m" and 1.5
+libvirt_exporter_memory: ""
+libvirt_exporter_cpus: ""
+libvirt_exporter_restart_policy: "unless-stopped"
+libvirt_exporter_log_driver: "json-file"
+libvirt_exporter_log_options:
+  max-size: "50m"
+  max-file: "5"
+
+####################
+# Exporter
+####################
+# Listen on the IPv4 address of this interface, for example "bond0".
+# Empty: every address of the compute.
+libvirt_exporter_interface: ""
+libvirt_exporter_listen_address: "{{ ansible_facts[libvirt_exporter_interface | replace('-', '_')].ipv4.address if libvirt_exporter_interface else '' }}"
+libvirt_exporter_port: 9000
+libvirt_exporter_metrics_path: "/metrics"
+libvirt_exporter_socket: "/run/libvirt/libvirt-sock-ro"
+libvirt_exporter_log_level: "info"
+# Additional command line flags. Values must not contain spaces.
+libvirt_exporter_extra_args: []
+
+# Optional exporter-toolkit web configuration (TLS, basic auth). Path on the
+# deployment host, plus the certificates it refers to. All files are placed in
+# /etc/libvirt-exporter/web/ inside the container.
+libvirt_exporter_web_config: ""
+libvirt_exporter_web_files: []
+
+####################
+# Ceph RBD collector
+####################
+libvirt_exporter_enable_ceph: true
+libvirt_exporter_ceph_refresh_interval: "10m"
+libvirt_exporter_ceph_timeout: "20s"
+libvirt_exporter_ceph_config_dir: "/etc/libvirt-exporter"
+# One entry per Ceph cluster. conf and keyring are files on the deployment host.
+# Optional keys: monitors, refresh_interval, timeout.
+libvirt_exporter_ceph_clusters:
+  - name: "primary"
+    conf: "{{ libvirt_exporter_ceph_config_dir }}/primary.conf"
+    user: "libvirt-exporter"
+    keyring: "{{ libvirt_exporter_ceph_config_dir }}/primary.client.libvirt-exporter.keyring"
+    pools: ["volumes", "vms"]
+
+####################
+# Host access policy
+####################
+# Install the org.libvirt.unix.monitor polkit action on hosts that lack it.
+# It lets every local process that can open the read-only socket monitor
+# domains, which is the libvirt default. An existing action is never changed.
+libvirt_exporter_install_polkit_action: false
+
+####################
+# Verification
+####################
+# Test libvirt and Ceph access in a one-shot container before the running
+# container is replaced.
+libvirt_exporter_access_check: true
+# Check the metrics endpoint after the deployment.
+libvirt_exporter_verify: true
+libvirt_exporter_verify_retries: 30
+libvirt_exporter_verify_delay: 5
+# Fail when the RBD scan reports errors or disks on unknown clusters.
+libvirt_exporter_verify_rbd_strict: true
+
+####################
+# Healthcheck
+####################
+libvirt_exporter_enable_healthchecks: true
+libvirt_exporter_healthcheck_interval: "30s"
+libvirt_exporter_healthcheck_retries: 3
+libvirt_exporter_healthcheck_start_period: "15s"
+libvirt_exporter_healthcheck_timeout: "10s"
+
+####################
+# Derived values
+####################
+libvirt_exporter_gid: "{{ libvirt_exporter_user.split(':') | last }}"
+libvirt_exporter_listen: "{{ '[' ~ libvirt_exporter_listen_address ~ ']' if ':' in libvirt_exporter_listen_address else libvirt_exporter_listen_address }}:{{ libvirt_exporter_port }}"
+libvirt_exporter_probe_host: "{{ '127.0.0.1' if libvirt_exporter_listen_address in ['', '0.0.0.0', '::'] else libvirt_exporter_listen_address }}"
+libvirt_exporter_probe: "{{ '[' ~ libvirt_exporter_probe_host ~ ']' if ':' in libvirt_exporter_probe_host else libvirt_exporter_probe_host }}:{{ libvirt_exporter_port }}"
+libvirt_exporter_collect_args: >-
+  {{ ['--libvirt.uri=' ~ libvirt_exporter_socket]
+     + (['--collector.ceph-rbd', '--ceph.config.file=/etc/libvirt-exporter/clusters.yml']
+        if libvirt_exporter_enable_ceph | bool else [])
+     + (['--web.config.file=/etc/libvirt-exporter/web/' ~ (libvirt_exporter_web_config | basename)]
+        if libvirt_exporter_web_config else []) }}
+libvirt_exporter_args: >-
+  {{ ['--web.listen-address=' ~ libvirt_exporter_listen,
+      '--web.telemetry-path=' ~ libvirt_exporter_metrics_path,
+      '--log.level=' ~ libvirt_exporter_log_level]
+     + libvirt_exporter_collect_args + libvirt_exporter_extra_args }}
+libvirt_exporter_container_environment: >-
+  {{ {'LIBVIRT_HEALTH_ADDRESS': libvirt_exporter_probe,
+      'LIBVIRT_HEALTH_SOCKET': libvirt_exporter_socket,
+      'LIBVIRT_HEALTH_MODE': 'tcp' if libvirt_exporter_web_config else 'http'}
+     | combine(libvirt_exporter_environment) }}
+libvirt_exporter_healthcheck: >-
+  {{ {'test': ['CMD', libvirt_exporter_binary, '--healthcheck'],
+      'interval': libvirt_exporter_healthcheck_interval,
+      'timeout': libvirt_exporter_healthcheck_timeout,
+      'start_period': libvirt_exporter_healthcheck_start_period,
+      'retries': libvirt_exporter_healthcheck_retries | int}
+     if libvirt_exporter_enable_healthchecks | bool else {'test': ['NONE']} }}
+libvirt_exporter_sources_wanted: >-
+  {{ ((libvirt_exporter_ceph_clusters | map(attribute='conf') | list
+       + libvirt_exporter_ceph_clusters | map(attribute='keyring') | list)
+      if libvirt_exporter_enable_ceph | bool else [])
+     + ([libvirt_exporter_web_config] + libvirt_exporter_web_files
+        if libvirt_exporter_web_config else []) }}

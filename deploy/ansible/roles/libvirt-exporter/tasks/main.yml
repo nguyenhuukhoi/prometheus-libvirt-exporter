@@ -1,0 +1,3 @@
+---
+- name: "Include tasks for action {{ libvirt_exporter_action }}"
+  ansible.builtin.include_tasks: "{{ libvirt_exporter_action }}.yml"

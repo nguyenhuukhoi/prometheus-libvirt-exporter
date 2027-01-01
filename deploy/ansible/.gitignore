@@ -1,0 +1,5 @@
+# Site specific settings, never commit addresses or credentials
+/vars/*
+!/vars/site.example.yml
+/inventory.ini
+*.keyring

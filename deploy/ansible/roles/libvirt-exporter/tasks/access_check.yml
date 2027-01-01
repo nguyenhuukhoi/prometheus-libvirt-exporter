@@ -1,0 +1,36 @@
+---
+# Runs next to the current container and opens no port, so a failure leaves
+# the running exporter untouched.
+- name: Test libvirt and Ceph access
+  become: true
+  block:
+    - name: Run the access check container
+      community.docker.docker_container:
+        name: "{{ libvirt_exporter_container_name }}-check"
+        image: "{{ libvirt_exporter_image_full }}"
+        entrypoint: ["{{ libvirt_exporter_binary }}"]
+        command: "{{ ['--check-config'] + libvirt_exporter_collect_args }}"
+        command_handling: correct
+        user: "{{ libvirt_exporter_user }}"
+        network_mode: host
+        read_only: true
+        cap_drop: ["ALL"]
+        security_opts: ["no-new-privileges"]
+        env: "{{ libvirt_exporter_container_environment }}"
+        volumes: "{{ libvirt_exporter_default_volumes + libvirt_exporter_extra_volumes }}"
+        log_driver: json-file
+        healthcheck:
+          test: ["NONE"]
+        restart_policy: "no"
+        recreate: true
+        detach: false
+        cleanup: true
+      register: libvirt_exporter_access
+      changed_when: false
+  rescue:
+    - name: Report the failed access check
+      ansible.builtin.fail:
+        msg:
+          - "The exporter cannot reach libvirt or Ceph. The running container was not changed. Fix the variables and deploy again."
+          - "{{ libvirt_exporter_access.msg | default('') }}"
+          - "{{ (libvirt_exporter_access.container | default({}, true)).Output | default('') }}"

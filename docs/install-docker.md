@@ -67,153 +67,78 @@ cd prometheus-libvirt-exporter
 
 Build the `ceph` target to include the exporter and the Ceph tools.
 These settings select the **client inside the image**. They leave the
-compute's packages and the Ceph cluster unchanged. If you monitor several
+compute\x27s packages and the Ceph cluster unchanged. If you monitor several
 clusters, the same client must work with all of them.
 
 | Build argument | What to choose |
 | --- | --- |
-| `CEPH_SOURCE` | `distro` (default) installs `ceph-common` from Debian or Ubuntu. `official` uses a Ceph image from Quay.io. |
-| `CEPH_RELEASE` | For `distro`, choose a series from the table below. For `official`, omit it unless you want the build to check the release name too. |
-| `CEPH_VERSION` | For `distro`, omit it to use the latest matching package available at build time, or specify a package version. For `official`, use a version like `20.2.5` without the leading `v`. The official default is `20.2.5`. |
-
-**Need Ceph 20.2.5?** Use [Official Ceph](#official-ceph).
-**Want the default Squid client?** Use [Distribution packages](#distribution-packages).
-Build only one image. For a series such as 20.x, use `CEPH_RELEASE=tentacle`
-with `distro`. A wildcard like `CEPH_VERSION=20.x.x` will fail.
-
-The following table applies to **distribution packages**. The tested
-versions are examples. Available packages can change.
-
-| `CEPH_RELEASE` | Client series | Base image for the package check | Tested client on linux/amd64 |
-| --- | --- | --- | --- |
-| `reef` | 18.x | [`debian:trixie-slim`](https://packages.debian.org/trixie/ceph-common) | 18.2.7 |
-| `squid` (default) | 19.x | [`ubuntu:24.04`](https://packages.ubuntu.com/noble-updates/ceph-common) | 19.2.3 |
-| `tentacle` | 20.x | [`ubuntu:26.04`](https://packages.ubuntu.com/resolute/ceph-common) | 20.2.0 |
-
-**Check availability before pinning a version.** Run only the check for
-your chosen source on the build host.
-
-- **Official Ceph** — check that Docker can pull the exact tag. A successful
-  pull confirms the image is available. It does not test your keyring.
-
-```bash
-sudo docker pull quay.io/ceph/ceph:v20.2.5
-```
-
-- **Distribution packages** — set `base` from the table. This temporary
-  container lists available versions of `ceph-common` in the second column.
-  It does not install anything on the host.
-
-```bash
-base=ubuntu:26.04
-sudo docker run --rm --network host "$base" sh -ec \
-  'apt-get -o APT::Update::Error-Mode=any update -qq && apt-cache madison ceph-common'
-```
-
-**Package check with a proxy.** Use this block instead of the previous
-one. Keep the same shell open for the build. Skip the three `export`
-lines if these lowercase variables are already set. Otherwise replace
-the example values with your own. Set `base` to match your release.
-
-```bash
-export http_proxy='http://proxy.example.com:3128'
-export https_proxy='http://proxy.example.com:3128'
-export no_proxy='localhost,127.0.0.1,::1,registry.example.com'
-
-base=ubuntu:26.04
-sudo --preserve-env=http_proxy,https_proxy,no_proxy \
-  docker run --rm --network host -e http_proxy -e https_proxy -e no_proxy \
-  "$base" sh -ec \
-  'apt-get -o APT::Update::Error-Mode=any update -qq && apt-cache madison ceph-common'
-```
-
-If the update fails, check network and proxy access before drawing a
-conclusion about the version. If the update succeeds but the version
-is missing, choose a listed package or use an available official tag.
-
-##### Official Ceph
-
-This example builds the exporter on the [official Ceph image](https://docs.ceph.com/en/latest/install/containers/)
-`quay.io/ceph/ceph:v20.2.5`. Enter the version without the leading `v`.
-Docker must be able to pull from Quay.io and Docker Hub. This path skips
-`apt-get` and uses the full Ceph image, which includes additional tools.
-
-```bash
-version=20.2.5
-image="libvirt-exporter:ceph-$version"
-sudo docker build --network=host -f docker/Dockerfile --target ceph \
-  --build-arg CEPH_SOURCE=official \
-  --build-arg CEPH_VERSION="$version" \
-  -t "$image" .
-```
-
-The build checks the exact versions of `rbd`, `ceph-conf` and
-`ceph-authtool`. Omit `CEPH_RELEASE` unless you also want to verify
-the release name. **Continue to [B1c](#b1c-verify-the-image-from-either-source).**
+| `CEPH_VERSION` | Omit it to install the `ceph-common` that the base image offers. An upstream version such as `20.2.6` is taken from the base image\x27s repositories when they have it, otherwise from `download.ceph.com`. A full package version selects one specific build. |
+| `CEPH_REPO` | Forces another APT repository for `CEPH_VERSION`, such as `https://download.ceph.com/debian-20.2.6` or a local mirror. |
+| `BASE_IMAGE` | `ubuntu:24.04` by default. Use another Ubuntu or Debian image to get another series without `CEPH_VERSION`. |
 
 ##### Distribution packages
 
-Choose **one** example below. Set `release` to the series you want.
-The examples use `--network=host` because some Kolla hosts disable the
-Docker bridge. The build stops with `No ceph-common package` if the
-requested version is missing from the selected repository.
+The tested versions are examples. Available packages can change.
 
-###### Without a proxy
+| `BASE_IMAGE` | Client series | Tested client on linux/amd64 |
+| --- | --- | --- |
+| `debian:trixie-slim` | Reef, 18.x | 18.2.7 |
+| `ubuntu:24.04` (default) | Squid, 19.x | 19.2.3 |
+| `ubuntu:26.04` | Tentacle, 20.x | 20.2.0 |
+
+The examples use `--network=host` because some Kolla hosts disable the
+Docker bridge.
 
 ```sh
-release=squid
-image="libvirt-exporter:$release"
-sudo docker build --network=host -f docker/Dockerfile --target ceph \
-  --build-arg CEPH_RELEASE="$release" \
-  -t "$image" .
+image="libvirt-exporter:squid"
+sudo docker build --network=host -f docker/Dockerfile --target ceph -t "$image" .
 ```
 
-###### With a proxy
+##### Official Ceph
 
-Use the shell where you exported the proxy variables during the
-[package check](#ceph-image-versions). Each `--build-arg` without a value reads the
-matching variable from your shell so `apt-get` can use the proxy.
-If Docker requires `sudo`, use
-`sudo --preserve-env=http_proxy,https_proxy,no_proxy docker build`
-in place of `docker build`. Set `release` to the series you need.
-The proxy example below uses Tentacle.
+Use this for an exact upstream release. Ceph must publish packages for the
+base image\x27s release, here `noble`. The first command prints `200` when it does.
 
 ```bash
-release=tentacle
-image="libvirt-exporter:$release"
-docker build --network=host -f docker/Dockerfile --target ceph \
-  --build-arg http_proxy \
-  --build-arg https_proxy \
-  --build-arg no_proxy \
-  --build-arg CEPH_RELEASE="$release" \
-  -t "$image" .
-```
-
-###### Pin a distribution package
-
-Use the version from the package check. For example, `19.2.3` accepts
-any available Ubuntu build of that patch. A full version such as
-`19.2.3-0ubuntu0.24.04.3` selects one specific package build. Use the
-full value only if it appears in your package list.
-
-```bash
-release=squid
-version=19.2.3
-image="libvirt-exporter:$release-$version"
+version=20.2.6
+curl -s -o /dev/null -w "%{http_code}\n" "https://download.ceph.com/debian-$version/dists/noble/Release"
+image="libvirt-exporter:ceph-$version"
 sudo docker build --network=host -f docker/Dockerfile --target ceph \
-  --build-arg CEPH_RELEASE="$release" \
   --build-arg CEPH_VERSION="$version" \
+  --build-arg CEPH_REPO="https://download.ceph.com/debian-$version" \
   -t "$image" .
 ```
 
-If you use a proxy, run the [proxy build](#with-a-proxy) instead.
-For Squid, set `release=squid` and add `--build-arg CEPH_VERSION=19.2.3`
-before `-t "$image"`.
+The build verifies the signing key of the repository and stops if the
+version is missing. **Continue to [B1c](#b1c-verify-the-image-from-either-source).**
 
-**Timeout pulling `docker/dockerfile:1` or a base image?** Docker needs
+##### With a proxy
+
+Export the proxy variables, then add the three arguments to either build.
+Each `--build-arg` without a value reads the matching variable from your shell.
+
+```bash
+export http_proxy=\x27http://proxy.example.com:3128\x27
+export https_proxy=\x27http://proxy.example.com:3128\x27
+export no_proxy=\x27localhost,127.0.0.1,::1,registry.example.com\x27
+image="libvirt-exporter:squid"
+sudo --preserve-env=http_proxy,https_proxy,no_proxy \
+  docker build --network=host -f docker/Dockerfile --target ceph \
+  --build-arg http_proxy --build-arg https_proxy --build-arg no_proxy \
+  -t "$image" .
+```
+
+To build, tag and push in one step, use [docker/build.sh](../docker/build.sh).
+It passes these proxy variables by itself.
+
+```bash
+REGISTRY=registry.example.com NAMESPACE=monitoring CEPH_VERSION=20.2.6 PUSH=yes docker/build.sh
+```
+
+**Timeout pulling a base image?** Docker needs
 registry access before it can run `apt-get`. The [proxy build arguments](https://docs.docker.com/build/building/variables/#proxy-arguments)
 apply to commands inside the build. For the default Docker builder, test
-registry access on the same host with `sudo docker pull docker/dockerfile:1`.
+registry access on the same host with `sudo docker pull ubuntu:24.04`.
 If that also times out, check the [Docker daemon proxy](https://docs.docker.com/engine/daemon/proxy/)
 and network access. On a running Kolla compute, avoid restarting Docker
 just to build an image. You can build on another host instead.
@@ -236,10 +161,10 @@ sudo docker run --rm --network none --entrypoint rbd "$image" --version
 sudo docker run --rm --network none --entrypoint ceph-conf "$image" --version
 ```
 
-For example, an official 20.2.5 build should print `ceph version 20.2.5`
+For example, a 20.2.6 build should print `ceph version 20.2.6`
 for both tools. The exporter reports its own version separately.
 
-**Distribution packages only.** To see the full Debian or Ubuntu package
+To see the full Debian or Ubuntu package
 version, including its revision, run this additional check.
 
 ```bash

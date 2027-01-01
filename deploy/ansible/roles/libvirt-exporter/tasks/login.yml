@@ -1,0 +1,9 @@
+---
+- name: Log in to the registry
+  become: true
+  community.docker.docker_login:
+    registry_url: "{{ libvirt_exporter_registry }}"
+    username: "{{ libvirt_exporter_registry_username }}"
+    password: "{{ libvirt_exporter_registry_password }}"
+  no_log: true
+  when: libvirt_exporter_registry_username | length > 0

@@ -18,6 +18,7 @@ monitoring system because labels include tenant names and identifiers.
 | --- | --- |
 | Monitor VMs and Ceph disks from Docker | [Docker on the compute](docs/install-docker.md#option-b-docker). A registry image is enough for manual setup. |
 | Monitor VMs and Ceph disks from a host service | [Systemd on the compute](docs/install-systemd.md#option-a-systemd) |
+| Deploy the container to many computes | [Ansible role](deploy/ansible/README.md) (in Vietnamese) |
 | Install without Ceph | [Build a binary](#build-and-run) or [use a Docker image](#check-access-and-install-on-a-linux-compute) |
 | Upgrade a running exporter | [Release notes](RELEASE_NOTES.md) and [save a rollback copy](docs/ceph-rbd.md#before-changing-an-existing-installation) |
 | Add a password or TLS | [Protect the endpoint](docs/web-config.md) |
@@ -248,8 +249,8 @@ The default scratch image has no Ceph tools.
 
 | Docker build choice | Result |
 | --- | --- |
-| [Distribution packages](docs/install-docker.md#distribution-packages) | Defaults to Squid. Select `reef`, `squid` or `tentacle` with `CEPH_RELEASE`. Only versions in that distribution's package repositories are available. |
-| [Official Ceph](docs/install-docker.md#official-ceph) | Use `--build-arg CEPH_SOURCE=official --build-arg CEPH_VERSION=20.2.5` for the upstream client. |
+| [Distribution packages](docs/install-docker.md#distribution-packages) | Defaults to Squid from Ubuntu 24.04. Select another series with `BASE_IMAGE`. |
+| [Official Ceph](docs/install-docker.md#official-ceph) | Use `--build-arg CEPH_VERSION=20.2.6` for an exact upstream client from `download.ceph.com`. |
 
 **Existing single-cluster installations only.** The following example
 runs the binary directly. Replace the paths, client ID and pools before

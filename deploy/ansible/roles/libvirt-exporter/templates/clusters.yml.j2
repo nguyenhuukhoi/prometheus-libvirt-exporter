@@ -1,0 +1,13 @@
+clusters:
+{% for cluster in libvirt_exporter_ceph_clusters %}
+  - name: {{ cluster.name | to_json }}
+    conf: /etc/libvirt-exporter/ceph/{{ cluster.name }}.conf
+    user: {{ cluster.user | to_json }}
+    keyring: /etc/libvirt-exporter/ceph/{{ cluster.name }}.keyring
+    pools: {{ cluster.pools | default([]) | unique | to_json }}
+{% if cluster.monitors | default([]) %}
+    monitors: {{ cluster.monitors | to_json }}
+{% endif %}
+    refresh_interval: {{ cluster.refresh_interval | default(libvirt_exporter_ceph_refresh_interval) }}
+    timeout: {{ cluster.timeout | default(libvirt_exporter_ceph_timeout) }}
+{% endfor %}

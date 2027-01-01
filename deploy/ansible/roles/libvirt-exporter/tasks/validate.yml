@@ -1,0 +1,48 @@
+---
+- name: Validate the image name
+  ansible.builtin.import_tasks: validate_image.yml
+
+- name: Validate the configuration directory
+  ansible.builtin.import_tasks: validate_dir.yml
+
+- name: Validate variables
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - libvirt_exporter_socket is match('/run/libvirt/.+-ro$')
+      - libvirt_exporter_port | int > 0
+      - libvirt_exporter_user is match('^[0-9]+:[0-9]+$')
+      - libvirt_exporter_extra_args | select('search', '\s') | list | length == 0
+    fail_msg: >-
+      Check libvirt_exporter_socket (read-only socket under /run/libvirt),
+      libvirt_exporter_port, libvirt_exporter_user (numeric UID:GID)
+      and libvirt_exporter_extra_args (no spaces).
+
+- name: Validate Ceph clusters
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - libvirt_exporter_ceph_clusters | length > 0
+      - libvirt_exporter_ceph_clusters | map(attribute='name') | unique | length == libvirt_exporter_ceph_clusters | length
+      - libvirt_exporter_ceph_clusters | map(attribute='name') | reject('match', '^[A-Za-z0-9_.-]+$') | list | length == 0
+      - libvirt_exporter_ceph_clusters | rejectattr('user', 'defined') | list | length == 0
+    fail_msg: "Every libvirt_exporter_ceph_clusters entry needs a unique name, conf, user and keyring."
+  when: libvirt_exporter_enable_ceph | bool
+
+- name: Look for the source files on the deployment host
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+  delegate_to: localhost
+  become: false
+  register: libvirt_exporter_sources
+  loop: "{{ libvirt_exporter_sources_wanted }}"
+
+- name: Require the source files
+  ansible.builtin.assert:
+    quiet: true
+    that: item.stat.exists
+    fail_msg: "{{ item.item }} is missing on the deployment host."
+  loop: "{{ libvirt_exporter_sources.results }}"
+  loop_control:
+    label: "{{ item.item }}"

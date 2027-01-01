@@ -1,0 +1,9 @@
+---
+# Run through ./libvirt-exporter.sh, which sets libvirt_exporter_action.
+- name: Apply role libvirt-exporter
+  hosts: "{{ libvirt_exporter_hosts | default('compute') }}"
+  gather_facts: true
+  serial: "{{ libvirt_exporter_serial | default('100%') }}"
+  max_fail_percentage: "{{ libvirt_exporter_max_fail_percentage | default(0) }}"
+  roles:
+    - role: libvirt-exporter

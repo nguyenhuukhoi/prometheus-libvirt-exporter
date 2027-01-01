@@ -1,0 +1,41 @@
+---
+# The exporter reads its files at start. The checksum label makes any change,
+# also one left over from an interrupted run, recreate the container.
+- name: Read the checksums of the configuration
+  become: true
+  ansible.builtin.find:
+    paths: "{{ libvirt_exporter_config_dir }}"
+    recurse: true
+    get_checksum: true
+  register: libvirt_exporter_config_files
+
+- name: Run the libvirt-exporter container
+  become: true
+  community.docker.docker_container:
+    name: "{{ libvirt_exporter_container_name }}"
+    image: "{{ libvirt_exporter_image_full }}"
+    entrypoint: ["{{ libvirt_exporter_binary }}"]
+    command: "{{ libvirt_exporter_args }}"
+    command_handling: correct
+    user: "{{ libvirt_exporter_user }}"
+    network_mode: host
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opts: ["no-new-privileges"]
+    env: "{{ libvirt_exporter_container_environment }}"
+    volumes: "{{ libvirt_exporter_default_volumes + libvirt_exporter_extra_volumes }}"
+    memory: "{{ libvirt_exporter_memory | default('0', true) }}"
+    cpus: "{{ libvirt_exporter_cpus | default(0, true) }}"
+    log_driver: "{{ libvirt_exporter_log_driver }}"
+    log_options: "{{ libvirt_exporter_log_options }}"
+    healthcheck: "{{ libvirt_exporter_healthcheck }}"
+    restart_policy: "{{ libvirt_exporter_restart_policy }}"
+    labels:
+      libvirt-exporter.config-checksum: >-
+        {{ libvirt_exporter_config_files.files | sort(attribute='path')
+           | map(attribute='checksum') | join | hash('sha256') }}
+    comparisons:
+      env: strict
+      volumes: strict
+      log_options: strict
+    state: started

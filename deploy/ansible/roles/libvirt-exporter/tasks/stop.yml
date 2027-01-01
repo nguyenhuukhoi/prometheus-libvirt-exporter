@@ -1,0 +1,13 @@
+---
+- name: Look up the container
+  become: true
+  community.docker.docker_container_info:
+    name: "{{ libvirt_exporter_container_name }}"
+  register: libvirt_exporter_current
+
+- name: Stop the container
+  become: true
+  community.docker.docker_container:
+    name: "{{ libvirt_exporter_container_name }}"
+    state: stopped
+  when: libvirt_exporter_current.exists

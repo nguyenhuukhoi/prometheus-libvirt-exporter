@@ -1,0 +1,46 @@
+---
+- name: Look up the libvirt monitor action
+  become: true
+  ansible.builtin.command: pkaction --action-id org.libvirt.unix.monitor
+  register: libvirt_exporter_polkit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# rc 1 with this message is the only case where the action is known to be absent.
+- name: Handle a missing monitor action
+  when:
+    - libvirt_exporter_polkit.rc != 0
+    - "'No action with action id' in (libvirt_exporter_polkit.stdout ~ libvirt_exporter_polkit.stderr)"
+  block:
+    - name: Require permission to install the action
+      ansible.builtin.assert:
+        quiet: true
+        that: libvirt_exporter_install_polkit_action | bool
+        fail_msg: >-
+          The host has no polkit action org.libvirt.unix.monitor, so libvirt will
+          refuse the exporter. Set libvirt_exporter_install_polkit_action to true
+          to install it, or install your own policy.
+
+    - name: Install the monitor action
+      become: true
+      ansible.builtin.copy:
+        src: org.libvirt.unix.monitor.policy
+        dest: /usr/share/polkit-1/actions/org.libvirt.unix.monitor.policy
+        owner: root
+        group: root
+        mode: "0644"
+        force: false
+      when: libvirt_exporter_action != 'precheck'
+
+    - name: Wait for polkit to load the action
+      become: true
+      ansible.builtin.command: pkaction --action-id org.libvirt.unix.monitor
+      register: libvirt_exporter_polkit_loaded
+      until: libvirt_exporter_polkit_loaded.rc == 0
+      retries: 10
+      delay: 1
+      changed_when: false
+      when:
+        - libvirt_exporter_action != 'precheck'
+        - not ansible_check_mode

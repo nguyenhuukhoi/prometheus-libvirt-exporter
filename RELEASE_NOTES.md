@@ -150,9 +150,9 @@ rotation, certificates and Prometheus scrape settings.
 The project uses vendored dependencies and GoReleaser v2 for Linux
 amd64 and arm64 archives and DEB, RPM and APK packages. CI covers Go
 1.26 and 1.27. The non-root Docker `ceph` target now defaults to Squid
-(19.x). To retain Reef (18.x), build with `--build-arg CEPH_RELEASE=reef`.
-Tentacle (20.x) is also available. Optionally pin `CEPH_VERSION` to a
-published client or package version. With `CEPH_SOURCE=official`, the
-exporter runs on the upstream Ceph image from Quay.io and verifies
-the requested client version (default 20.2.5). The default source remains
-`distro`. See the [build examples](docs/install-docker.md#1-select-and-check-one-image).
+(19.x) from Ubuntu 24.04. For Reef (18.x), build with
+`--build-arg BASE_IMAGE=debian:trixie-slim`. Set `CEPH_VERSION` for an exact
+client. When the base image does not offer it, the build installs the packages
+that Ceph publishes on `download.ceph.com`. `docker/build.sh` builds, tags and
+pushes the image. The [Ansible role](deploy/ansible/README.md) deploys it to many
+computes. See the [build examples](docs/install-docker.md#1-select-and-check-one-image).

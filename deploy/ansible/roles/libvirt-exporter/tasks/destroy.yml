@@ -1,0 +1,15 @@
+---
+- name: Validate the configuration directory
+  ansible.builtin.import_tasks: validate_dir.yml
+
+- name: Remove the container
+  become: true
+  community.docker.docker_container:
+    name: "{{ libvirt_exporter_container_name }}"
+    state: absent
+
+- name: Remove generated configuration
+  become: true
+  ansible.builtin.file:
+    path: "{{ libvirt_exporter_config_dir }}"
+    state: absent

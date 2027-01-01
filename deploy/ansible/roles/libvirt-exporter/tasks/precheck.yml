@@ -1,0 +1,27 @@
+---
+- name: Validate settings and source files
+  ansible.builtin.import_tasks: validate.yml
+
+- name: Check access to Docker
+  become: true
+  community.docker.docker_host_info:
+
+- name: Check the port
+  ansible.builtin.import_tasks: port.yml
+
+- name: Check the polkit action
+  ansible.builtin.import_tasks: polkit.yml
+
+- name: Check the read-only libvirt socket
+  become: true
+  ansible.builtin.stat:
+    path: "{{ libvirt_exporter_socket }}"
+  register: libvirt_exporter_socket_stat
+
+- name: Require the read-only libvirt socket
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - libvirt_exporter_socket_stat.stat.exists
+      - libvirt_exporter_socket_stat.stat.issock
+    fail_msg: "{{ libvirt_exporter_socket }} is not a socket on this host."

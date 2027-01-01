@@ -1,0 +1,25 @@
+---
+# A listener is accepted only when it belongs to our own container.
+- name: Check that the port is free or already ours
+  become: true
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -uo pipefail
+      cid=$(docker inspect -f '{% raw %}{{.Id}}{% endraw %}' {{ libvirt_exporter_container_name }} 2>/dev/null || true)
+      for pid in $(ss -Hltnp 'sport = :{{ libvirt_exporter_port }}' | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
+        if [ -z "$cid" ] || ! grep -q "$cid" "/proc/$pid/cgroup"; then
+          echo "port {{ libvirt_exporter_port }} is used by pid $pid: $(tr '\0' ' ' < /proc/$pid/cmdline)"
+          exit 1
+        fi
+      done
+  register: libvirt_exporter_port_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require a usable port
+  ansible.builtin.assert:
+    quiet: true
+    that: libvirt_exporter_port_check.rc == 0
+    fail_msg: "{{ libvirt_exporter_port_check.stdout }}{{ libvirt_exporter_port_check.stderr }}. Change libvirt_exporter_port or stop that service first."

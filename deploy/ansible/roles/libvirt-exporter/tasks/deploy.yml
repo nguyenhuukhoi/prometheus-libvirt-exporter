@@ -1,0 +1,27 @@
+---
+- name: Check the port
+  ansible.builtin.import_tasks: port.yml
+
+- name: Prepare the polkit action
+  ansible.builtin.import_tasks: polkit.yml
+
+- name: Configure libvirt-exporter
+  ansible.builtin.import_tasks: config.yml
+
+- name: Prepare registry access
+  ansible.builtin.import_tasks: login.yml
+
+- name: Test access before replacing the container
+  ansible.builtin.include_tasks: access_check.yml
+  when:
+    - libvirt_exporter_access_check | bool
+    - not ansible_check_mode
+
+- name: Create or update the container
+  ansible.builtin.import_tasks: container.yml
+
+- name: Verify the exporter
+  ansible.builtin.include_tasks: check.yml
+  when:
+    - libvirt_exporter_verify | bool
+    - not ansible_check_mode

@@ -1,0 +1,54 @@
+---
+- name: Wait for the listener
+  ansible.builtin.wait_for:
+    host: "{{ libvirt_exporter_probe_host }}"
+    port: "{{ libvirt_exporter_port }}"
+    timeout: 30
+
+# With TLS or authentication only the listener is checked.
+- name: Verify metrics
+  when: not libvirt_exporter_web_config
+  block:
+    - name: Scrape until libvirt and every Ceph cluster have reported
+      ansible.builtin.uri:
+        url: "http://{{ libvirt_exporter_probe }}{{ libvirt_exporter_metrics_path }}"
+        return_content: true
+        use_proxy: false
+        timeout: 60
+      register: libvirt_exporter_scrape
+      no_log: true  # the body is large, not secret
+      until:
+        - libvirt_exporter_scrape.status == 200
+        - libvirt_exporter_scrape.content is search('(?m)^libvirt_exporter_scrape_success 1$')
+        - >-
+          libvirt_exporter_scrape.content
+          | regex_findall('(?m)^libvirt_domain_rbd_last_update_timestamp_seconds')
+          | length >= (libvirt_exporter_ceph_clusters | length if libvirt_exporter_enable_ceph | bool else 0)
+      retries: "{{ libvirt_exporter_verify_retries }}"
+      delay: "{{ libvirt_exporter_verify_delay }}"
+      failed_when: false
+
+    - name: Extract the collection summary
+      ansible.builtin.set_fact:
+        libvirt_exporter_summary: >-
+          {{ (libvirt_exporter_scrape.content | default('')).splitlines()
+             | select('match', '^(libvirt_exporter_scrape_success|libvirt_domain_rbd_(collector_disks|collector_errors|collector_skipped|routing_errors|last_update_timestamp_seconds))')
+             | list }}
+
+    - name: Show the collection summary
+      ansible.builtin.debug:
+        var: libvirt_exporter_summary
+
+    - name: Require a successful collection
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - "'libvirt_exporter_scrape_success 1' in libvirt_exporter_summary"
+          - >-
+            not (libvirt_exporter_enable_ceph | bool)
+            or libvirt_exporter_summary | select('search', 'last_update_timestamp') | list | length
+            >= libvirt_exporter_ceph_clusters | length
+          - >-
+            not (libvirt_exporter_verify_rbd_strict | bool)
+            or libvirt_exporter_summary | select('search', '_errors') | reject('search', ' 0$') | list | length == 0
+        fail_msg: "Collection is incomplete, see the summary above and: docker logs {{ libvirt_exporter_container_name }}"

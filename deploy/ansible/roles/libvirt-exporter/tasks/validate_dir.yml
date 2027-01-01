@@ -1,0 +1,12 @@
+---
+# The role owns this directory and destroy removes it.
+- name: Validate the configuration directory
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - libvirt_exporter_config_dir is match('^/[^/]+/[^/]')
+      - "'..' not in libvirt_exporter_config_dir"
+      - libvirt_exporter_sources_wanted | select('match', libvirt_exporter_config_dir | regex_escape ~ '/') | list | length == 0
+    fail_msg: >-
+      libvirt_exporter_config_dir must be a directory of its own, such as
+      /etc/prometheus-libvirt-exporter, and must not hold the source Ceph or web files.

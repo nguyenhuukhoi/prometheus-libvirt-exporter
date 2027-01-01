@@ -1,0 +1,12 @@
+---
+- name: Validate the image name
+  ansible.builtin.import_tasks: validate_image.yml
+
+- name: Prepare registry access
+  ansible.builtin.import_tasks: login.yml
+
+- name: Pull the image
+  become: true
+  community.docker.docker_image_pull:
+    name: "{{ libvirt_exporter_image_full }}"
+    pull: always

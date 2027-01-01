@@ -45,27 +45,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release: [reef, squid, tentacle]
-        source: [distro]
         include:
-          - release: tentacle
-            source: official
-            version: 20.2.5
+          - {release: reef, base: "debian:trixie-slim"}
+          - {release: squid, base: "ubuntu:24.04"}
+          - {release: tentacle, base: "ubuntu:26.04"}
+          - {release: tentacle, base: "ubuntu:24.04", version: 20.2.6}
     steps:
       - uses: actions/checkout@v5
       - name: Build and verify the Ceph client tools
         env:
           RELEASE: ${{ matrix.release }}
-          SOURCE: ${{ matrix.source }}
+          BASE: ${{ matrix.base }}
           VERSION: ${{ matrix.version }}
         run: |
-          args=()
-          if [[ "$SOURCE" == official ]]; then
-            args+=(--build-arg CEPH_SOURCE=official --build-arg "CEPH_VERSION=$VERSION")
-          elif [[ "$RELEASE" != squid ]]; then
-            args+=(--build-arg "CEPH_RELEASE=$RELEASE")
-          fi
-          docker build -f docker/Dockerfile --target ceph "${args[@]}" \
+          docker build -f docker/Dockerfile --target ceph \
+            --build-arg BASE_IMAGE="$BASE" --build-arg CEPH_VERSION="$VERSION" \
             --build-arg REVISION="$GITHUB_SHA" -t exporter:ceph .
           docker run --rm --network none exporter:ceph --version
           for tool in rbd ceph-conf ceph-authtool; do
@@ -76,3 +70,17 @@ jobs:
               grep -F "ceph version $VERSION " <<< "$actual"
             fi
           done
+  ansible:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/ansible
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install ansible-lint shellcheck-py
+      - run: ansible-galaxy collection install -r requirements.yml
+      - run: ansible-lint --project-dir .
+      - run: shellcheck libvirt-exporter.sh ../../docker/build.sh

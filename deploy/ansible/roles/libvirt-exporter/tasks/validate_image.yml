@@ -1,0 +1,8 @@
+---
+- name: Validate the image name
+  ansible.builtin.assert:
+    quiet: true
+    that: libvirt_exporter_image_full is match('^[^\s:]+(:[0-9]+)?[^\s:]*(:[^\s:/]+|@sha256:[0-9a-f]{64})$')
+    fail_msg: >-
+      '{{ libvirt_exporter_image_full }}' is not a complete image name. Set
+      libvirt_exporter_registry, libvirt_exporter_namespace and libvirt_exporter_tag.
