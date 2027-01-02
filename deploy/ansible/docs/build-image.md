@@ -20,7 +20,7 @@ REGISTRY=harbor.example.com NAMESPACE=monitoring CEPH_VERSION=20.2.6 TAG=1.3.0-c
 ```
 
 - `REGISTRY` is the Harbor address and `NAMESPACE` is the Harbor project. Both are required, and the project must already exist.
-- `CEPH_VERSION` must have packages for the operating system of the base image (Ubuntu 24.04 `noble`). Otherwise the build stops with an error. Ceph keys that start with `Ag…` (aes256k) need client 20.2.4 or later.
+- `CEPH_VERSION` must have packages for the operating system of the base image (Ubuntu 24.04 `noble`). Otherwise the build stops with an error; see [Choose another base image](#choose-another-base-image). Ceph keys that start with `Ag…` (aes256k) need client 19.2.6 or later in the 19.2 series, or 20.2.4 or later.
 - Without `TAG`, the build uses `<exporter version>-ceph<Ceph version>`. Example 2 gives `1.3.0-ceph20.2.6`. Building again overwrites the image with the same tag in the registry. To keep the old one, set your own `TAG` as in example 3.
 
 ## Choose a version from the official Ceph repository
@@ -46,6 +46,29 @@ REGISTRY=harbor.example.com NAMESPACE=monitoring CEPH_VERSION=$CEPH CEPH_REPO=ht
 The build log must contain `Adding Ceph repository https://download.ceph.com/debian-20.2.6 (noble)`.
 
 Without `CEPH_REPO`, the build looks in the Ubuntu repository first and only then in `download.ceph.com`. For example, 19.2.3 is in the Ubuntu repository, so you get the Ubuntu package.
+
+## Choose another base image
+
+The default base image is `ubuntu:24.04`. Some Ceph versions have no packages for it, for example 19.2.5 and 20.2.0. The build then stops with `no usable Ceph repository for noble`. Set `BASE_IMAGE` to a system that has them:
+
+| Ceph client | `BASE_IMAGE` | Package source |
+| --- | --- | --- |
+| 19.2.3 | Leave unset (`ubuntu:24.04`) | Ubuntu |
+| Other 19.2.x | `ubuntu:22.04` or `debian:bookworm-slim` | `download.ceph.com` |
+| 20.2.0, the same version as Kolla 2026.1 on Ubuntu | `ubuntu:26.04` | Ubuntu |
+| 20.2.1, 20.2.2, 20.2.4, 20.2.5, 20.2.6 | Leave unset (`ubuntu:24.04`) | `download.ceph.com` |
+
+```bash
+# Ceph 19.2.5
+REGISTRY=harbor.example.com NAMESPACE=monitoring BASE_IMAGE=ubuntu:22.04 CEPH_VERSION=19.2.5 PUSH=yes ./build.sh
+
+# Ceph 20.2.0
+REGISTRY=harbor.example.com NAMESPACE=monitoring BASE_IMAGE=ubuntu:26.04 CEPH_VERSION=20.2.0 PUSH=yes ./build.sh
+```
+
+- The base image does not have to match the operating system of the compute nodes.
+- The tag does not contain the base image. Building 19.2.5 on `ubuntu:22.04` and then on `debian:bookworm-slim` gives the same tag, `1.3.0-ceph19.2.5`, and the second build overwrites the first. To keep both, set `TAG`, for example `TAG=1.3.0-ceph19.2.5-jammy`.
+- To list the versions for another base image, replace `noble` in the loop above with `jammy` (Ubuntu 22.04) or `bookworm` (Debian 12).
 
 ## Build behind a proxy
 

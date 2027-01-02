@@ -20,7 +20,7 @@ REGISTRY=harbor.example.com NAMESPACE=monitoring CEPH_VERSION=20.2.6 TAG=1.3.0-c
 ```
 
 - `REGISTRY` là địa chỉ Harbor, `NAMESPACE` là project trên Harbor. Cả hai đều bắt buộc, và project phải có sẵn.
-- `CEPH_VERSION` phải có gói cho hệ điều hành của image nền (Ubuntu 24.04 `noble`), không có thì build dừng và báo lỗi. Key Ceph dạng `Ag…` (aes256k) cần client từ 20.2.4.
+- `CEPH_VERSION` phải có gói cho hệ điều hành của image nền (Ubuntu 24.04 `noble`), không có thì build dừng và báo lỗi, xem [Chọn image nền khác](#chọn-image-nền-khác). Key Ceph dạng `Ag…` (aes256k) cần client từ 19.2.6 (dòng 19.2) hoặc từ 20.2.4.
 - Không ghi `TAG` thì build tự đặt `<bản exporter>-ceph<bản Ceph>`, ví dụ 2 ra `1.3.0-ceph20.2.6`. Build lại sẽ ghi đè image cũ cùng tag trên registry; muốn giữ bản cũ thì đặt `TAG` riêng như ví dụ 3.
 
 ## Chọn phiên bản từ repo chính thức của Ceph
@@ -46,6 +46,29 @@ REGISTRY=harbor.example.com NAMESPACE=monitoring CEPH_VERSION=$CEPH CEPH_REPO=ht
 Log build phải có dòng `Adding Ceph repository https://download.ceph.com/debian-20.2.6 (noble)`.
 
 Bỏ `CEPH_REPO` thì build tìm trong repo Ubuntu trước, không có mới sang `download.ceph.com`. Ví dụ 19.2.3 có trong repo Ubuntu nên sẽ lấy bản Ubuntu đóng gói.
+
+## Chọn image nền khác
+
+Image nền mặc định là `ubuntu:24.04`. Một số bản Ceph không có gói cho nền này, ví dụ 19.2.5 và 20.2.0. Khi đó build dừng với lỗi `no usable Ceph repository for noble`. Đặt `BASE_IMAGE` thành hệ điều hành có gói:
+
+| Ceph client | `BASE_IMAGE` | Nguồn gói |
+| --- | --- | --- |
+| 19.2.3 | Không đặt (`ubuntu:24.04`) | Ubuntu |
+| 19.2.x khác | `ubuntu:22.04` hoặc `debian:bookworm-slim` | `download.ceph.com` |
+| 20.2.0, cùng bản với Kolla 2026.1 trên Ubuntu | `ubuntu:26.04` | Ubuntu |
+| 20.2.1, 20.2.2, 20.2.4, 20.2.5, 20.2.6 | Không đặt (`ubuntu:24.04`) | `download.ceph.com` |
+
+```bash
+# Ceph 19.2.5
+REGISTRY=harbor.example.com NAMESPACE=monitoring BASE_IMAGE=ubuntu:22.04 CEPH_VERSION=19.2.5 PUSH=yes ./build.sh
+
+# Ceph 20.2.0
+REGISTRY=harbor.example.com NAMESPACE=monitoring BASE_IMAGE=ubuntu:26.04 CEPH_VERSION=20.2.0 PUSH=yes ./build.sh
+```
+
+- Image nền không cần giống hệ điều hành của compute.
+- Tag không ghi image nền. Build 19.2.5 trên `ubuntu:22.04` rồi trên `debian:bookworm-slim` đều ra tag `1.3.0-ceph19.2.5`, và bản sau ghi đè bản trước. Muốn giữ cả hai thì đặt `TAG` riêng, ví dụ `TAG=1.3.0-ceph19.2.5-jammy`.
+- Muốn xem các bản cho nền khác thì thay `noble` trong vòng lặp ở trên bằng `jammy` (Ubuntu 22.04) hoặc `bookworm` (Debian 12).
 
 ## Build qua proxy
 
